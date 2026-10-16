@@ -19,8 +19,8 @@
     · 不适用返回 applicable=False + 原因，score=None（口径诚实，供 Agent 判断）。
 
 运行（在仓库根目录）：
-    python -m silence_risk.artifact                      # 训练 + 落盘（默认 hgb/trunk_types）
-    python -m silence_risk.artifact --learner logreg --feature-set trunk --no-verify
+    python -m silence_risk.artifact                      # 训练 + 落盘（默认 logreg/trunk = 验收配置）
+    python -m silence_risk.artifact --learner hgb --feature-set trunk_types --no-verify   # 非验收配置
 
 产出（默认 data/processed/silence/）：
     silence_model.pkl        推理工件（仅 uid_hash 相关特征，不含原始行为）
@@ -49,13 +49,18 @@ from .run_silence import DEFAULT_INDEX, DEFAULT_OUT, DEFAULT_TIMELINE, _now, _re
 ARTIFACT_VERSION = "silence_art_v1"
 MODEL_FILENAME = "silence_model.pkl"
 DEFAULT_MODEL_PATH = DEFAULT_OUT / MODEL_FILENAME
-DEFAULT_LEARNER = "hgb"
-DEFAULT_FEATURE_SET = "trunk_types"
+# 默认部署配置 = 时间外推验收通过者（silence_metrics.json：logreg ΔAUC +0.067，
+# 95%CI [+0.037, +0.095]；hgb / trunk_types 未过验收）。替换默认配置前必须先过
+# run_silence 的时间外推验收——默认部署与已验证模型必须一致。
+DEFAULT_LEARNER = "logreg"
+DEFAULT_FEATURE_SET = "trunk"
+VALIDATED_CONFIG = ("logreg", "trunk")
 PROBE_N = 50  # 确定性探针：前 N 行概率哈希（双跑对拍用）
 
 SCORE_COLUMNS = ("uid_hash", "as_of_ts", "applicable", "reason", "n_pre", "gap_days", "score")
 NOTES = (
     "口径：Future Public Inactivity Prediction（锚点 T；(T, T+h] 无 exact 事件即沉默），不叫 churn",
+    "默认部署 logreg/trunk = 时间外推验收通过的配置（见 silence_metrics.json 的 m1 结论）",
     "工件 = 全量合格面板行重训的推理模型；训练集指标含乐观偏差，非验收口径",
     "验收口径（时间外推 AUC vs recency 基线）见 silence_metrics.json 与 run_silence.py",
     "打分只对近期活跃且历史足够的用户适用；产出仅 uid_hash 与聚合分数，不含原始行为",
@@ -280,8 +285,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--timeline", default=str(DEFAULT_TIMELINE), help="L2 时间线 JSONL（默认 data/processed/user_features/timeline.jsonl）")
     ap.add_argument("--index", default=str(DEFAULT_INDEX), help="采集索引 JSONL（默认 data/raw/user_profile/_index.jsonl，取 fetched_at 做观测终点）")
     ap.add_argument("--out", default=str(DEFAULT_OUT), help="产出目录（默认 data/processed/silence）")
-    ap.add_argument("--learner", choices=("logreg", "hgb"), default=DEFAULT_LEARNER, help="学习器（默认 hgb）")
-    ap.add_argument("--feature-set", choices=("trunk", "trunk_types"), default=DEFAULT_FEATURE_SET, help="特征集（默认 trunk_types）")
+    ap.add_argument("--learner", choices=("logreg", "hgb"), default=DEFAULT_LEARNER, help="学习器（默认 logreg = 验收配置）")
+    ap.add_argument("--feature-set", choices=("trunk", "trunk_types"), default=DEFAULT_FEATURE_SET, help="特征集（默认 trunk = 验收配置）")
     ap.add_argument("--seed", type=int, default=7, help="随机种子（默认 7）")
     ap.add_argument("--horizon", type=int, default=30, help="标签窗口天数（默认 30）")
     ap.add_argument("--step", type=int, default=30, help="锚点步长天数（默认 30）")
@@ -302,6 +307,10 @@ def main() -> int:
     except ValueError as exc:
         print(f"[stop] 参数无效：{exc}", file=sys.stderr)
         return 2
+    if (args.learner, args.feature_set) != VALIDATED_CONFIG:
+        print(f"[warn] 非验收配置（{args.learner}/{args.feature_set}）：验收配置为 "
+              f"{VALIDATED_CONFIG[0]}/{VALIDATED_CONFIG[1]}；替换默认前需 run_silence "
+              "时间外推验收通过", file=sys.stderr)
     kwargs = dict(
         timeline_path=Path(args.timeline), index_path=Path(args.index), cfg=cfg,
         learner=args.learner, seed=args.seed, feature_set=args.feature_set,

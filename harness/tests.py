@@ -25,7 +25,8 @@
    12. 追踪器：kind 分布与用量汇总（不进确定性轨迹）
    13. 业务工具层：8 工具直调（圈人→队列→报告）、Schema / 权限 / 候选收窄、
        预测件缺失不注册、故障注入（超时）后任务仍可收工
-   14. 洞察主链（insightv0）：mock 双跑确定性、工具链顺序、InsightVerifier 收工门
+   14. 洞察主链（insightv1）：mock 双跑确定性、工具链顺序、独立 Tracer（双跑不共
+       享指标）、InsightVerifier 目标交付物收工门
 """
 from __future__ import annotations
 
@@ -871,7 +872,7 @@ def test_insight_registry_permission_and_candidates():
 
 
 def test_insight_verifier_assertions():
-    v = InsightVerifier()
+    v = InsightVerifier()  # 默认交付物 = 人群 + 干预 + 报告（目标交付物收工门）
     ok, note = v.check({"tool": FINISH_TOOL}, None)
     assert not ok and "拒绝收工" in note, note
 
@@ -880,8 +881,41 @@ def test_insight_verifier_assertions():
     assert not ok and "越界" in note, f"非法概率应被拦下：{note}"
     ok, _ = v.check({"tool": "predict_silence_risk"}, {**bad, "score": 0.7})
     assert ok and "predict_silence_risk" in v.passed_tools
-    ok, _ = v.check({"tool": FINISH_TOOL}, None)
-    assert ok, "有实质性产物后应收工通过"
+
+    # 只完成风险预测不足以收工：缺人群 / 干预 / 报告都应被拒绝
+    ok, note = v.check({"tool": FINISH_TOOL}, None)
+    assert not ok and "get_risk_cohort" in note, f"缺人群交付物不得收工：{note}"
+    ok, _ = v.check({"tool": "get_risk_cohort"}, {
+        "cohort_id": "c", "criteria": {}, "size": 1,
+        "stage_breakdown": {"dormant_60": 1}, "share_of_usable": 0.5,
+    })
+    assert ok, "合法人群产物应通过"
+    ok, note = v.check({"tool": FINISH_TOOL}, None)
+    assert not ok and "plan_intervention" in note and "generate_insight_report" in note, note
+    ok, _ = v.check({"tool": "plan_intervention"}, {
+        "cohort_id": "c", "batch_size": 1, "arms": {"control": 1},
+        "policy": "p", "rule_version": "r", "stream_remaining": 0,
+    })
+    assert ok, "合法干预队列应通过"
+    ok, note = v.check({"tool": FINISH_TOOL}, None)
+    assert not ok and "generate_insight_report" in note, note
+    ok, _ = v.check({"tool": "generate_insight_report"}, {
+        "scope": "cohort", "cohort_id": "c", "headline": {"n": 1},
+        "recommended_actions": [{"action": "a", "rationale": "r"}],
+        "evidence": [{"field": "churn.risk_score"}], "caveats": [],
+    })
+    assert ok, "合法报告应通过"
+    ok, note = v.check({"tool": FINISH_TOOL}, None)
+    assert ok, "目标交付物齐备后应收工通过（收工确认：" + note + "）"
+
+    # required 为空 → 退化为"至少一个实质性产物"兜底
+    lax = InsightVerifier(required=())
+    ok, _ = lax.check({"tool": FINISH_TOOL}, None)
+    assert not ok, "无产物时兜底门仍应拒绝收工"
+    ok, _ = lax.check({"tool": "predict_silence_risk"}, {**bad, "score": 0.7})
+    assert ok
+    ok, _ = lax.check({"tool": FINISH_TOOL}, None)
+    assert ok, "有实质性产物后兜底门应放行"
 
     ok, note = v.check({"tool": "plan_intervention"}, {
         "cohort_id": "c", "batch_size": 2, "arms": {"control": 1},
@@ -921,6 +955,12 @@ def test_insight_agent_mock_run():
     assert set(state.artifacts) == set(TOOL_NAMES), f"产物不全：{sorted(state.artifacts)}"
     assert len(a["toolkit"].advisor.intervention_rows) == 3
     assert mock_args(store, a["config"])["get_user_behavior"]["uid_hash"] == "u_ok"
+    # P1-3 修复：双跑各用独立 Tracer；单跑指标不含另一次执行（不重复累计）
+    assert a["tracer"] is not b["tracer"], "双跑应各用独立 Tracer"
+    assert a["tracer"].summary()["n_events"] == len(state.history), "单跑指标混入双跑累计"
+    # 默认交付物 = 人群 + 干预 + 报告（有效集 = 要求 ∩ 已注册 ∩ 已授权）
+    assert a["required"] == ("get_risk_cohort", "plan_intervention",
+                             "generate_insight_report"), f"有效交付物异常：{a['required']}"
 
 
 def test_insight_fault_hook_recovery():

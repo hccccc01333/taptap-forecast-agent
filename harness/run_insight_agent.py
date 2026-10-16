@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""run_insight_agent.py —— ② 洞察主链：业务目标 → LLM/Mock 决策循环（insightv0）。
+"""run_insight_agent.py —— ② 洞察主链：业务目标 → LLM/Mock 决策循环（insightv1）。
 
 先说人话：
     这是"Agent 真的在决策"的那条链：给一个业务目标（如"哪些用户可能停止活跃？
@@ -8,7 +8,7 @@
     修订计划 / 收工。与另外两条链的分工：
       · run_agent.py       S1–S4 沙箱：回答"如果干预会发生什么"（策略评测）；
       · run_real_agent.py  realv0：固定六环节工作流，产出干预队列与实验分组；
-      · 本文件             insightv0：**模型驱动的动态决策**（工具调用路径不写死）。
+      · 本文件             insightv1：**模型驱动的动态决策**（工具调用路径不写死）。
     两条模型路径：
       · --model mock  离线桩（确定性，可双跑对拍）——CI 与回归用；
       · --model llm   DeepSeek/OpenAI 兼容（环境变量 LLM_API_KEY），端到端能力评测用。
@@ -22,7 +22,8 @@
     insight_artifacts.json   通过校验的产物（键=工具名）
     intervention_queue.jsonl 干预队列（若模型走到了干预环节）
     insight_report.json      洞察报告（若模型产出了报告产物）
-    insight_metrics.json     执行指标（步骤 / 工具序列 / 耗时 / 模型用量）
+    insight_metrics.json     执行指标（步骤 / 工具序列 / 耗时 / 模型用量；单跑口径，
+                             双跑只校验一致性，不并入指标）
     _manifest.json           版本 / 输入指纹 / 配置 / 输出指纹 / 双跑一致性
 """
 from __future__ import annotations
@@ -41,6 +42,7 @@ from .loop import run
 from .model import LLMAdapter, MockModel, ModelConfigError
 from .planner import FINISH_TOOL, Planner
 from .tools import (
+    DEFAULT_REQUIRED_DELIVERABLES,
     TOOLSET_VERSION,
     InsightToolkit,
     InsightVerifier,
@@ -54,7 +56,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = PROJECT_ROOT / "data" / "processed" / "harness_insight"
 TZ_CN = timezone(timedelta(hours=8))
 
-INSIGHT_CHAIN_VERSION = "insightv0"
+INSIGHT_CHAIN_VERSION = "insightv1"
 DEFAULT_GOAL = "分析哪些 TapTap 社区用户可能停止活跃，并给出合理的干预建议。"
 DEFAULT_COHORT_STAGES = ("dormant_60", "dormant_90")
 
@@ -71,9 +73,13 @@ class InsightAgentConfig:
     plan_count: int = 20
     mock_criteria_min_score: float = 60.0
     sandbox: SandboxConfig = field(default_factory=SandboxConfig)
+    # 目标要求的交付物（收工门）：默认 = 人群 + 干预 + 报告；空元组退化为"至少
+    # 一个实质性产物"。权限收窄 / 工具缺失时在 run_insight_agent 内折算有效集。
+    required_deliverables: tuple[str, ...] = DEFAULT_REQUIRED_DELIVERABLES
 
     def __post_init__(self) -> None:
         self.cohort_stages = tuple(self.cohort_stages)
+        self.required_deliverables = tuple(self.required_deliverables)
         if not self.goal.strip():
             raise ValueError("goal 不能为空")
         if self.max_steps < 3:
@@ -119,7 +125,12 @@ def run_insight_agent(
     hooks: dict | None = None,
     granted_permissions: set[str] | tuple[str, ...] | None = None,
 ) -> dict:
-    """跑一遍洞察主链；model 缺省 = MockModel（带参数底稿，离线可跑）。"""
+    """跑一遍洞察主链；model 缺省 = MockModel（带参数底稿，离线可跑）。
+
+    收工门按"有效交付物集"把关：有效集 = config.required_deliverables ∩
+    已注册 ∩ 已授权（权限收窄 / 工件缺失时，不可达的交付物不卡死收工）。
+    每次运行使用独立 Tracer（双跑验证不共用）——单跑指标即本运行指标。
+    """
     config = config or InsightAgentConfig()
     toolkit = InsightToolkit(
         store, records, predictor,
@@ -131,10 +142,21 @@ def run_insight_agent(
     )
     if model is None:
         model = MockModel(args_by_tool=mock_args(store, config))
+    granted = None if granted_permissions is None else {str(p) for p in granted_permissions}
+    registered = set(registry.names())
+    effective: list[str] = []
+    for name in config.required_deliverables:
+        if name not in registered:
+            continue
+        perm = registry.permission_of(name)
+        if granted is None or perm is None or perm in granted:
+            effective.append(name)
+    required = tuple(effective)
+    tracer = tracer if tracer is not None else Tracer()  # 双跑不共用：每次运行独立追踪
     state = run(
         config.goal, registry,
         planner=Planner(model=model, recent_steps=config.max_steps),
-        verifier=InsightVerifier(),
+        verifier=InsightVerifier(required=required),
         model=model,
         max_steps=config.max_steps,
         context=store,
@@ -147,7 +169,8 @@ def run_insight_agent(
         for h in state.history
     )
     return {"state": state, "toolkit": toolkit, "registry": registry,
-            "config": config, "model": model, "finished": finished}
+            "config": config, "model": model, "finished": finished,
+            "tracer": tracer, "required": required}
 
 
 def run_is_deterministic(first: dict, second: dict) -> bool:
@@ -183,7 +206,7 @@ def _tool_sequence(state: Any) -> list[str]:
 
 
 def parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="洞察主链：业务目标 → 工具调用决策循环（insightv0）")
+    ap = argparse.ArgumentParser(description="洞察主链：业务目标 → 工具调用决策循环（insightv1）")
     ap.add_argument("--goal", default=DEFAULT_GOAL, help="业务目标（自然语言）")
     ap.add_argument("--model", choices=("mock", "llm"), default="mock",
                     help="决策模型：mock 离线桩（双跑对拍）/ llm 真实模型（需 LLM_API_KEY）")
@@ -235,10 +258,9 @@ def main() -> int:
     else:
         model = None  # run_insight_agent 内部按 store 造 MockModel 底稿
 
-    tracer = Tracer()
     common = dict(
         store=inputs["store"], records=inputs["records"], predictor=inputs["predictor"],
-        model=model, config=config, tracer=tracer,
+        model=model, config=config,
     )
     result = run_insight_agent(**common)
     determinism = {"checked": False, "mode": args.model}
@@ -278,12 +300,15 @@ def main() -> int:
         )
 
     model_stats = result["model"].stats() if hasattr(result["model"], "stats") else {}
-    usage = tracer.summary()
+    usage = result["tracer"].summary()  # 单跑指标（双跑仅在上方校验一致性，不并入）
+    missing = [t for t in result["required"] if t not in state.artifacts]
     metrics = {
         "insight_chain_version": INSIGHT_CHAIN_VERSION,
         "goal": config.goal,
         "model": args.model,
         "finished": result["finished"],
+        "goal_completed": not missing,
+        "required_deliverables": list(result["required"]),
         "steps": len(state.history),
         "tool_sequence": _tool_sequence(state),
         "tools_called": usage["tools_called"],
@@ -341,6 +366,9 @@ def main() -> int:
         print(f"[ok] 任务完成（收工经 Verifier 确认）；产物：{', '.join(metrics['artifacts']) or '无'}")
     else:
         print(f"[warn] 未在 {config.max_steps} 步内确认收工；产物：{', '.join(metrics['artifacts']) or '无'}")
+    if missing:
+        print(f"[warn] 目标交付物未齐：缺 {', '.join(missing)}（"
+              f"要求 {'、'.join(result['required']) or '（无）'}）")
     cohort = state.artifacts.get("get_risk_cohort")
     if cohort:
         print(f"       人群：{cohort['cohort_id']}｜{cohort['size']} 人"

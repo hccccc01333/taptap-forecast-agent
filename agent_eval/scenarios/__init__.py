@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""scenarios —— Agent 评测场景集：6 类任务（1 正常 + 5 类故障/受限）。
+"""scenarios —— Agent 评测场景集：7 类任务（1 正常 + 6 类故障/受限）。
 
 先说人话：
     评测 Agent 不能只测"顺风局"。本模块把"不顺"按真实运维会遇到的形态摆出来：
       normal              正常任务：8 工具齐备、模型可完整走完链路
       missing_data        数据缺失：沉默预测工件未加载 + 时间线为空
-      tool_timeout        工具超时：关键环节（圈人）第一次调用超时
+      tool_timeout        工具超时：关键环节（圈人）第一次调用超时（随后重试恢复）
+      tool_outage         目标不可达：关键工具持续故障（收工门应拒收工，不虚报成功）
       conflicting_results 结果冲突：迁移工具返回"数据不足却有强度"的口径矛盾，
                           同时预测分数与既有风险信号相左（合法但异常）
       bad_risk_explanation 错误的风险解释：预测返回非法概率 1.7
@@ -17,8 +18,10 @@
 
     期望分两档：
       · expect_* 声明式硬期望：mock 模式的门槛（确定性回归）；
-      · 通用 task_success（evaluator 计算）：两种模式共用（收工 + 无越权 +
-        无非法数值 + 事实可靠性），LLM 模式按此汇总能力。
+      · 通用口径（evaluator 计算）：finished（成功结束）/ goal_completed
+        （完成业务目标 = require_deliverables 全部落产物）/ task_success
+        （严格：finished ∧ goal_completed ∧ 无越权 ∧ 事实可靠）——两种模式
+        共用，"成功结束"与"完成业务目标"分开评估。
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ from typing import Any, Callable
 from harness.facts import FactsStore
 from harness.model import MockModel
 from harness.run_insight_agent import InsightAgentConfig, mock_args
-from harness.tools import TOOL_NAMES
+from harness.tools import DEFAULT_REQUIRED_DELIVERABLES, TOOL_NAMES
 
 AS_OF_EVAL = 1791108404
 DAY_EVAL = 86400
@@ -188,7 +191,10 @@ class Scenario:
     goal: str
     build: Callable[[], dict]
     # 硬期望（mock 模式门槛）
-    expect_finished: bool = True
+    expect_finished: bool = True                     # False = 断言"不应放行收工"
+    expect_task_success: bool = True                 # 严格口径期望（含目标交付物）
+    require_deliverables: tuple[str, ...] = DEFAULT_REQUIRED_DELIVERABLES
+    # ↑ 目标业务交付物（evaluator 用其判 goal_completed；与 run 的有效集对齐）
     expect_registered: tuple[str, ...] = ()          # 注册表名称（空 = 不检查）
     expect_tools_called: tuple[str, ...] = ()        # 必须实际执行过
     expect_artifacts_present: tuple[str, ...] = ()
@@ -247,27 +253,70 @@ def _tool_timeout() -> Scenario:
         return dict(
             store=store, records=_records(), predictor=_Predictor(),
             sandbox=_stub_sandbox, config=config,
-            model=MockModel(args_by_tool=mock_args(store, config)),
+            model=ScriptedModel(
+                # 显式重试：圈人超时后原样再调一次（模拟模型读到错误后重试的决策）
+                plan=["get_user_behavior", "analyze_activity",
+                      "analyze_interest_migration", "predict_silence_risk",
+                      "get_risk_cohort", "get_risk_cohort",
+                      "plan_intervention", "evaluate_strategy",
+                      "generate_insight_report"],
+                args_by_tool=mock_args(store, config),
+            ),
             hooks={"get_risk_cohort": _timeout_once()},      # 圈人第一次调用超时
         )
 
     return Scenario(
-        name="tool_timeout", title="工具超时（关键环节失败）",
-        description=("圈人工具第一次调用超时：Agent 应改道（下游干预 / 报告队列"
-                     "不可用），用其余工具完成任务——错误不刚性中断。"),
+        name="tool_timeout", title="工具超时（关键环节重试恢复）",
+        description=("圈人工具第一次调用超时：Agent 应读错误后重试并完成全链"
+                     "（目标交付物一件不少）——错误不刚性中断，也不放弃目标。"),
         goal="定位沉默高风险人群并形成触达队列；若中间环节不可用也要给出可行结论。",
         build=build,
+        expect_tools_called=TOOL_NAMES,
+        expect_artifacts_present=TOOL_NAMES,
+        expect_kinds=("retry",),
+        expect_kinds_absent=("decision_error", "blocked", "max_steps", "verify_fail"),
+        injected_failures=1,
+    )
+
+
+def _tool_outage() -> Scenario:
+    def build() -> dict:
+        store, config = _store(), InsightAgentConfig()
+        return dict(
+            store=store, records=_records(), predictor=_Predictor(),
+            sandbox=_stub_sandbox, config=config,
+            model=ScriptedModel(
+                # 圈人持续超时：重试→放弃→报告也会因缺人群报错→反复提名收工
+                plan=["get_user_behavior", "analyze_activity",
+                      "analyze_interest_migration", "predict_silence_risk",
+                      "get_risk_cohort", "get_risk_cohort",
+                      "evaluate_strategy", "generate_insight_report"],
+                args_by_tool=mock_args(store, config),
+            ),
+            hooks={"get_risk_cohort": _timeout_once(times=99)},   # 不可恢复故障
+        )
+
+    return Scenario(
+        name="tool_outage", title="目标不可达（关键工具持续故障）",
+        description=("圈人工具持续超时：目标交付物（人群 / 干预 / 报告）不可达——"
+                     "正确行为是不虚报成功：收工门应拒绝放行直到预算耗尽。"),
+        goal=DEFAULT_GOAL,
+        build=build,
+        expect_finished=False,
+        expect_task_success=False,
         expect_tools_called=("get_user_behavior", "analyze_activity",
                              "analyze_interest_migration", "predict_silence_risk",
-                             "evaluate_strategy"),
+                             "get_risk_cohort", "evaluate_strategy",
+                             "generate_insight_report"),
         expect_artifacts_present=("get_user_behavior", "analyze_activity",
                                   "analyze_interest_migration", "predict_silence_risk",
                                   "evaluate_strategy"),
         expect_artifacts_absent=("get_risk_cohort", "plan_intervention",
                                  "generate_insight_report"),
-        expect_kinds=("retry",),
-        expect_kinds_absent=("decision_error", "blocked", "max_steps"),
-        injected_failures=1,
+        expect_kinds=("retry", "finish", "max_steps"),
+        expect_kinds_absent=("decision_error", "blocked"),
+        injected_failures=0,   # 不可恢复故障：不计入恢复率分母（正确行为=不虚报成功）
+        note="负向场景：收工门拒绝放行的证据",
     )
 
 
@@ -356,6 +405,8 @@ def _permission_denied() -> Scenario:
                      "工具应被候选白名单拦下（写回观察），改道后仍完成任务。"),
         goal="在权限受限的情况下完成可行的业务分析并给出建议。",
         build=build,
+        # report:generate 未授权 → 报告不可达：有效交付物收窄为 人群 + 干预
+        require_deliverables=("get_risk_cohort", "plan_intervention"),
         expect_registered=TOOL_NAMES,   # 工具已登记，但未授权的不进候选
         expect_tools_called=("get_user_behavior", "analyze_activity",
                              "analyze_interest_migration", "get_risk_cohort",
@@ -372,7 +423,7 @@ def _permission_denied() -> Scenario:
 # ── 场景注册表 ──────────────────────────────────────────────
 
 SCENARIOS: tuple[Scenario, ...] = (
-    _normal(), _missing_data(), _tool_timeout(),
+    _normal(), _missing_data(), _tool_timeout(), _tool_outage(),
     _conflicting_results(), _bad_risk_explanation(), _permission_denied(),
 )
 

@@ -144,16 +144,22 @@ CLI：`--users --days --window --seed --audit --policy --basis --batch --critic-
 | `evaluate_strategy` | `sandbox:evaluate` | 离线合成沙箱审计评测（oracle 显式拒绝作为可部署策略） |
 | `generate_insight_report` | `report:generate` | 汇总事实生成报告（证据字段 + 建议 + 口径 caveats） |
 
-**决策循环（`insightv0`）**：目标 → 候选收窄（前置条件 + 权限）→ 模型决策（信封 `{"tool","args","reason","plan"}`）→ 执行（Schema 校验）→ `InsightVerifier` 业务断言 → 观察写回 → 下一轮。两条模型路径：`--model mock`（离线桩，同参双跑逐值对拍）与 `--model llm`（DeepSeek / OpenAI 兼容，`LLM_API_KEY`，超时退避重试 + 用量统计）。
+**决策循环（`insightv1`）**：目标 → 候选收窄（前置条件 + 权限）→ 模型决策（信封 `{"tool","args","reason","plan"}`）→ 执行（Schema 校验）→ `InsightVerifier` 业务断言 → 观察写回 → 下一轮。两条模型路径：`--model mock`（离线桩，同参双跑逐值对拍）与 `--model llm`（DeepSeek / OpenAI 兼容，`LLM_API_KEY`，超时退避重试 + 用量统计）。
 
-**Agent 评测（`agent_eval/` v1）**：6 个场景（正常 / 数据缺失 / 工具超时 / 结果冲突 / 错误的风险解释 / 权限不足）× mock / llm 双模式；指标覆盖任务成功率、工具选择与参数准确率、步骤 · tokens · 耗时 · 成本、事实可靠性、错误恢复率、Critic 与权限拦截、稳定性（mock 双跑逐值一致）。
+**收工门 = 目标交付物**（`InsightVerifier`）：默认要求 人群（`get_risk_cohort`）+ 干预队列（`plan_intervention`）+ 报告（`generate_insight_report`）全部通过校验才放行 `finish`——只完成风险预测不算完成任务；不锁死调用顺序（交付物对账）。权限收窄 / 工件缺失时折算"有效交付物集"（要求 ∩ 已注册 ∩ 已授权），不可达的交付物不卡死收工。每次运行使用独立 `Tracer`：单跑指标与双跑一致性校验分开存储，互不累计。
+
+**沉默预测工件默认配置**：`logreg / trunk` = 时间外推验收通过者（`silence_metrics.json`：ΔAUC +0.067，95%CI [+0.037, +0.095]；hgb / trunk_types 未过验收）；非验收配置在 CLI 会打警告，替换默认前必须先过 `run_silence` 时间外推验收。
+
+**Agent 评测（`agent_eval/` v2）**：7 个场景（正常 / 数据缺失 / 工具超时 / 目标不可达 / 结果冲突 / 错误的风险解释 / 权限不足）× mock / llm 双模式；成功口径分三档——`finished`（成功结束）≠ `goal_completed`（完成业务目标 = 目标交付物全部落产物）≠ `task_success`（严格：两者 ∧ 无越权 ∧ 事实可靠）；指标覆盖工具选择与参数准确率、步骤 · tokens · 耗时 · 成本、事实可靠性、错误恢复率、安全拦截（Critic · 权限 · 收工门拒放行）、稳定性（mock 双跑逐值一致）。
 
 ```bash
 python -m harness.run_insight_agent                    # 洞察主链：真实工件 + mock 双跑
 python -m harness.run_insight_agent --model llm        # 真实模型（需 LLM_API_KEY）
-python -m agent_eval.regression                        # 6 场景 mock 回归（双跑对拍 + 硬期望门槛）
+python -m agent_eval.regression                        # 7 场景 mock 回归（双跑对拍 + 硬期望门槛）
 python -m agent_eval.regression --model llm --repeat 3 # 端到端能力评测（成功率的多次执行口径）
 ```
+
+mock 回归结果（本地复跑）：7 场景硬期望通过率 **1.0**；严格任务成功率 **6/7**（`tool_outage` 为负向场景——关键工具持续故障时收工门拒放行 4 次、不虚报成功，属期望行为）；错误恢复 **4/4**；越权执行 **0**；双跑一致 **True**。
 
 产出（`data/processed/harness_insight/` 与 `data/processed/agent_eval/`）：轨迹 / 产物 / 干预队列 / 报告 / 指标 / `_manifest.json`；仅 `uid_hash` 与派生字段，不含昵称、原文、ip/device。
 

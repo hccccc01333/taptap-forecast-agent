@@ -1,0 +1,30 @@
+# CI：push / PR 自动执行离线回归（三个套件均为代码内 fixture，不依赖 data/ 与网络）
+#   ① harness.tests        组件契约（决策信封 / Registry Schema 校验 / 权限拦截 / 收工门）+ 洞察主链
+#   ② silence_risk.tests   M1 沉默预测面板 / 特征 / 协议完整性 / 确定性
+#   ③ agent_eval.regression Agent 评测 v2：7 场景 mock 回归（双跑逐值对拍 + 硬期望门槛 + 安全指标）
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+      - name: Harness 组件 / Schema 校验 / 安全测试
+        run: python -m harness.tests
+      - name: M1 沉默预测测试
+        run: python -m silence_risk.tests
+      - name: Agent 评测 v2（7 场景 mock 回归）
+        run: python -m agent_eval.regression

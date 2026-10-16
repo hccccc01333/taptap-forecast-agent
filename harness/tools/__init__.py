@@ -4,7 +4,7 @@
 组件地图：
     insight.py    InsightToolkit（8 个工具实现）+ CohortAdvisor + SandboxConfig
                   + build_insight_registry（Schema / 权限 / 前置条件 / 故障注入）
-    verifier.py   InsightVerifier（结构契约 + 业务断言 + 实质性产物收工门）
+    verifier.py   InsightVerifier（结构契约 + 业务断言 + 目标交付物收工门）
 
 快速用法（在仓库根目录）：
     from harness.tools import InsightToolkit, build_insight_registry, InsightVerifier
@@ -31,12 +31,12 @@ from .insight import (
     load_tool_inputs,
     make_sandbox_runner,
 )
-from .verifier import REQUIRED_FIELDS, InsightVerifier
+from .verifier import DEFAULT_REQUIRED_DELIVERABLES, REQUIRED_FIELDS, InsightVerifier
 
 __all__ = [
     "TOOLSET_VERSION", "TOOL_NAMES", "PERMISSIONS", "SUBSTANTIVE_TOOLS",
     "DEFAULT_RISK_HIGH", "DEFAULT_RISK_MID", "DEFAULT_PLAN_COUNT",
     "InsightToolkit", "CohortAdvisor", "TimelineView", "SandboxConfig",
     "build_insight_registry", "load_tool_inputs", "make_sandbox_runner", "derive_as_of",
-    "InsightVerifier", "REQUIRED_FIELDS",
+    "InsightVerifier", "REQUIRED_FIELDS", "DEFAULT_REQUIRED_DELIVERABLES",
 ]

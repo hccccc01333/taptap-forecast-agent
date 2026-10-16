@@ -10,8 +10,10 @@
     不过关 → 产物不落 artifacts（"坏的结论宁可没有"），错误写回观察，
     下一轮由模型改道（重试 / 换工具 / 修订计划）。
 
-    收工门（防"没做事就收工"）：至少有一个实质性产物（人群 / 预测 / 干预 /
-    报告 四选一）通过校验，才允许 finish 提名通过。
+    收工门（防"没做事就收工"）：**目标要求的交付物**（默认 = 人群 + 干预队列 +
+    报告，见 DEFAULT_REQUIRED_DELIVERABLES）全部通过校验，才允许 finish 提名
+    通过；required 为空时退化为"至少一个实质性产物"兜底。只完成风险预测而
+    没有干预建议，不允许收工。
 
     这是 Harness 安全约束的落点之一：越权由 registry 拦（kind=permission），
     坏产物由这里拦（kind=verify_fail），两者都会进轨迹供评测统计。
@@ -50,15 +52,30 @@ ACTIVITY_BANDS = frozenset({"dormant", "low", "mid", "high", "top"})
 SILENCE_REASONS = frozenset({"no_exact_events", "history_too_short", "no_recent_activity"})
 
 
-class InsightVerifier(Verifier):
-    """业务工具链的校验器：结构契约 + 业务断言 + 实质性产物收工门。"""
+# 默认交付物（按默认目标"哪些用户可能停止活跃 + 干预建议"定义）：
+# 人群（哪些用户）+ 干预队列（建议）+ 报告（证据与口径）。调用方在权限收窄 /
+# 工具缺失时可折算"有效交付物集"后再传入（不可达的交付物不卡死收工）。
+DEFAULT_REQUIRED_DELIVERABLES = ("get_risk_cohort", "plan_intervention",
+                                 "generate_insight_report")
 
-    def __init__(self) -> None:
+
+class InsightVerifier(Verifier):
+    """业务工具链的校验器：结构契约 + 业务断言 + 目标交付物收工门。"""
+
+    def __init__(self, required: tuple[str, ...] = DEFAULT_REQUIRED_DELIVERABLES) -> None:
+        self.required = tuple(required)
         self.passed_tools: set[str] = set()
 
     def check(self, decision: dict[str, Any] | None, observation: Any) -> tuple[bool, str]:
         tool = (decision or {}).get("tool")
         if tool == FINISH_TOOL:
+            if self.required:
+                missing = [t for t in self.required if t not in self.passed_tools]
+                if missing:
+                    return False, ("拒绝收工：目标交付物尚未全部通过校验"
+                                   f"（缺 {', '.join(missing)}；已完成 "
+                                   f"{', '.join(sorted(self.passed_tools)) or '无'}）")
+                return True, f"收工确认：目标交付物全部通过校验（{', '.join(self.required)}）"
             done = self.passed_tools & set(SUBSTANTIVE_TOOLS)
             if done:
                 return True, f"收工确认：已有实质性产物通过校验（{', '.join(sorted(done))}）"
@@ -257,5 +274,7 @@ _CHECKERS = {
 #    与真实回填的职责；
 # 2. bad_risk_explanation 类故障（非法概率 1.7）在 _check_prediction 被拦，
 #    产物不落 artifacts，轨迹里留下 verify_fail 供 agent_eval 统计；
-# 3. 收工门只要求"至少一个实质性产物"，不锁死固定路径——不同目标允许不同工具链。
+# 3. 收工门按"目标交付物"把关（默认 人群 + 干预 + 报告 三者全过）：只完成风险
+#    预测而没有干预建议不许收工；不锁死路径（交付物对账，不核对调用顺序）。
+#    权限收窄 / 工具缺失时由调用方（run_insight_agent）折算有效交付物集。
 # ────────────────────────────────────────────────────────────

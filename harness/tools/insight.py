@@ -43,7 +43,7 @@ from ..facts import DEFAULT_FACTS_PATH, FactsStore, get_path, load_facts
 from ..registry import ToolRegistry
 from ..run_real_agent import DEFAULT_STAGES, PLAN_POLICY, InterventionPlanner, RealAgentConfig
 
-TOOLSET_VERSION = "tools_v0"
+TOOLSET_VERSION = "tools_v1"
 
 # 8 个工具规范名（与 verifier.py 契约、agent_eval 场景共用）
 TOOL_NAMES = (

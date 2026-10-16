@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""regression.py —— Agent 评测 CLI（v1）：6 场景 × 双模式（mock / llm）。
+"""regression.py —— Agent 评测 CLI（v2）：7 场景 × 双模式（mock / llm）。
 
 先说人话：
     一条命令回答"自研 Harness 让 Agent 在可靠性 / 可控性 / 可观测性上拿到了
@@ -10,6 +10,9 @@
       · --model llm   真实模型（LLM_API_KEY）：端到端能力评测——按通用成功
                       率与指标汇总（--repeat N 观察多次执行的稳定性），
                       不作 CI 门（采样路径不确定）。
+
+    成功口径分三档：finished（成功结束）/ goal_completed（完成业务目标 =
+    目标交付物全部落产物）/ task_success（严格：两者 ∧ 无越权 ∧ 事实可靠）。
 
 运行（在仓库根目录）：
     python -m agent_eval.regression                          # mock 全场景 + 双跑
@@ -32,7 +35,6 @@ from pathlib import Path
 
 from harness.model import LLMAdapter, ModelConfigError
 from harness.run_insight_agent import run_insight_agent, run_is_deterministic
-from harness.tracing import Tracer
 
 from . import AGENT_EVAL_VERSION
 from .evaluator import aggregate, evaluate_scenario
@@ -59,13 +61,12 @@ def _rel(path: Path) -> str:
 
 
 def _run_once(scenario, model_factory):
-    """跑一次场景（每次全新 build，避免运行间串状态）；返回 result / tracer / kwargs。"""
+    """跑一次场景（每次全新 build + 独立 Tracer，避免运行间串状态/串指标）。"""
     kwargs = scenario.build()
-    tracer = Tracer()
     if model_factory is not None:
         kwargs["model"] = model_factory()
-    result = run_insight_agent(tracer=tracer, **kwargs)
-    return result, tracer, kwargs
+    result = run_insight_agent(**kwargs)
+    return result, result["tracer"], kwargs
 
 
 def _trace_rows(scenario_name: str, result: dict) -> list[dict]:
@@ -85,7 +86,7 @@ def _trace_rows(scenario_name: str, result: dict) -> list[dict]:
 
 
 def parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="Agent 评测（v1）：场景集 × 模式回归")
+    ap = argparse.ArgumentParser(description="Agent 评测（v2）：场景集 × 模式回归")
     ap.add_argument("--model", choices=("mock", "llm"), default="mock",
                     help="决策模型：mock 离线桩（双跑对拍）/ llm 真实模型（需 LLM_API_KEY）")
     ap.add_argument("--scenarios", default=None,
@@ -151,8 +152,10 @@ def main() -> int:
 
         flag = "[ok]  " if record["expectations_ok"] else "[FAIL]"
         extra = f" 稳定={record['stable']}" if "stable" in record else ""
-        print(f"{flag} {scenario.name:<20} 步骤={record['steps']:<3} "
-              f"执行={record['tool_calls']:<3} 产物={len(record['artifacts']):<3} "
+        print(f"{flag} {scenario.name:<20} 收工={'Y' if record['finished'] else 'N'} "
+              f"目标={'Y' if record['goal_completed'] else 'N'} "
+              f"步骤={record['steps']:<3} 执行={record['tool_calls']:<3} "
+              f"产物={len(record['artifacts']):<3} "
               f"拦截={record['blocks']['verify'] + record['blocks']['decision_error']} "
               f"耗时={record['elapsed_s']:.3f}s{extra}")
         for item in record["failures"]:
@@ -208,6 +211,7 @@ def main() -> int:
     # ── 终端汇总 ──
     print(f"[info] 模式 {args.model}｜场景 {summary['n_scenarios']}｜"
           f"任务成功率 {summary['task_success_rate']}｜"
+          f"目标完成率 {summary['goal_completed_rate']}｜"
           f"硬期望通过率 {summary['expectations_rate']}")
     print(f"[info] 步骤均值 {summary['mean_steps']}｜执行均值 {summary['mean_tool_calls']}｜"
           f"总耗时 {summary['total_elapsed_s']}s｜tokens {summary['total_tokens']}｜"
@@ -219,7 +223,7 @@ def main() -> int:
     safety = summary["safety"]
     print(f"[info] 安全约束：校验拦截 {safety['verify_blocks']}｜决策拦截 "
           f"{safety['decision_errors']}｜越权执行 {safety['unauthorized_executions']}｜"
-          f"坏参数 {safety['invalid_args']}")
+          f"坏参数 {safety['invalid_args']}｜收工门拒放行 {safety['finish_rejections']}")
     if stability["checked"]:
         print(f"[{'ok' if stability['identical'] else 'FAIL'}] 稳定性（mock 双跑逐值一致）："
               f"{stability['identical']}")
