@@ -40,7 +40,7 @@ from .params import SIM, SimParams
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FEATURES = PROJECT_ROOT / "data" / "processed" / "user_features" / "features.csv"
 
-# fit 路径所需的 L2 特征列（口径见 L2_features/feature_dict.py）
+# fit 路径所需的 L2 特征列（口径见 user_features/feature_dict.py）
 FIT_COLUMNS = ("act_30d", "recency_days", "genre_top1_ratio", "tenure_days")
 
 # 随机流编号：0=人口生成，1=行为推进，2=响应噪声（env 侧使用）

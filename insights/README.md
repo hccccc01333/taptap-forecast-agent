@@ -26,7 +26,7 @@ L2  data/processed/user_features/
         └── timeline.jsonl              行为时间线（9521 事件）
         │   （只读；L3 不改写 L2 产物）
         ▼
-L3_insights/
+insights/
         ├── l3_schema.py        产出 schema 单一真源（字段 / 档位 / 锚点 / 版本）
         ├── app_tag_lookup.py   ★前置：app_id → tags 词表（补事件级品类，见 §3.2）
         ├── model_activity.py   M1 活跃度评分
@@ -297,11 +297,11 @@ data/processed/user_insights/
 
 ```bash
 # 在仓库根目录（建议顺序；M2 依赖前置词表）
-python L3_insights/app_tag_lookup.py      # 前置：app_id → tags
-python L3_insights/model_activity.py      # M1
-python L3_insights/model_churn.py         # M3
-python L3_insights/model_migration.py     # M2
-python L3_insights/build_facts.py         # M4 汇总（依赖以上全部）
+python insights/app_tag_lookup.py      # 前置：app_id → tags
+python insights/model_activity.py      # M1
+python insights/model_churn.py         # M3
+python insights/model_migration.py     # M2
+python insights/build_facts.py         # M4 汇总（依赖以上全部）
 # 常用：--limit N 小样；--in-dir/--out-dir 改路径
 ```
 

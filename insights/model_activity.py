@@ -12,11 +12,11 @@
     data/processed/user_insights/activity.csv
     data/processed/user_insights/_manifest.json （补 anchors / coverage 段）
 
-口径见 L3_insights/README.md §3.0 / §3.1。
+口径见 insights/README.md §3.0 / §3.1。
 
 运行（在仓库根目录）：
-    python L3_insights/model_activity.py
-    python L3_insights/model_activity.py --limit 50         # 小样试跑
+    python insights/model_activity.py
+    python insights/model_activity.py --limit 50         # 小样试跑
 """
 from __future__ import annotations
 

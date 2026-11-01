@@ -11,10 +11,10 @@ app 品类是静态属性、非动作 → 从 L1 各用户面（`following_app` 
     data/processed/user_insights/app_tag_lookup.json
     data/processed/user_insights/_manifest.json （补 app_tag_lookup 段）
 
-口径见 L3_insights/README.md §3.2（a）。
+口径见 insights/README.md §3.2（a）。
 
 运行（在仓库根目录）：
-    python L3_insights/app_tag_lookup.py
+    python insights/app_tag_lookup.py
 """
 from __future__ import annotations
 

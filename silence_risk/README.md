@@ -12,7 +12,11 @@
 **本层决策（2026-10-06，已定稿）**
 - 口径 **Future Public Inactivity Prediction**（公开沉默），不叫 churn：
   锚点 T 提问，y = (T, T+30d] 内无任何 exact 事件。
-- 双模型：`logreg`（线性，概率可校准）+ `hgb`（非线性主力候选）；对照组 = `heuristic`（recency 规则 `gap_days`）。
+- 双模型：`logreg`（线性，概率可校准）+ `hgb`（非线性挑战者）；对照组 = `heuristic`（recency 规则 `gap_days`）。
+- **部署冻结（2026-10-31，2026-11-01 1,000 人复核维持）**：上线基线锁定 `logreg / trunk`；
+  `hgb` 仅保留离线挑战者（1,000 人时间外推 ΔAUC +0.022，95%CI [−0.010, +0.052] 含 0，
+  仍未达验收线），不再作为部署候选。扩样到 2,000 前如重启调参，必须在训练侧内层 CV 做，
+  并用时间外推重新验收、升版本。
 - 双协议评测：`group_cv5`（按 uid 分组 OOF，同期口径）+ `time_extrap`（训旧 → 测新）。
 - **M1 达标线只看时间外推**：任一挑战者的 ΔAUC 对 recency 的 95% 聚类 bootstrap 下界 > 0。
 
@@ -59,24 +63,24 @@ data/processed/silence/       （本地，不入公开仓；仅聚合指标与 u
 
 ---
 
-## 3. 评测与数字（400 人时间线，2026-10-06）
+## 3. 评测与数字（1,000 人时间线，2026-11-01）
 
-命令：`python -m silence_risk.run_silence`（面板 3,212 样本 / 360 用户 / 沉默率 60.8% / 左截断 16.2%）
+命令：`python -m silence_risk.run_silence`（面板 7,490 样本 / 845 用户 / 沉默率 61.5% / 左截断 16.0%）
 
 | 协议（评测行） | scorer | AUC | PR-AUC | Recall@10% | Precision@10% | Brier |
 |---|---|---|---|---|---|---|
-| group_cv5 OOF（3,212） | recency | 0.602 | 0.680 | 0.115 | 0.701 | — |
-| group_cv5 OOF | logreg | 0.660 | 0.715 | 0.121 | 0.738 | 0.219 |
-| group_cv5 OOF | hgb | 0.618 | 0.678 | 0.113 | 0.685 | 0.245 |
-| time_extrap test（928） | recency | 0.628 | 0.636 | 0.127 | 0.688 | — |
-| time_extrap test | **logreg** | **0.695** | **0.697** | **0.139** | **0.753** | 0.229 |
-| time_extrap test | hgb | 0.632 | 0.630 | 0.119 | 0.645 | 0.256 |
+| group_cv5 OOF（7,490） | recency | 0.578 | 0.666 | 0.109 | 0.669 | — |
+| group_cv5 OOF | logreg | 0.640 | 0.709 | 0.120 | 0.736 | 0.221 |
+| group_cv5 OOF | hgb | 0.618 | 0.693 | 0.118 | 0.728 | 0.233 |
+| time_extrap test（2,140） | recency | 0.599 | 0.610 | 0.118 | 0.636 | — |
+| time_extrap test | **logreg** | **0.645** | **0.649** | **0.125** | **0.678** | 0.242 |
+| time_extrap test | hgb | 0.621 | 0.625 | 0.118 | 0.636 | 0.251 |
 
 **读出来的四件事**
-1. **M1 达标（logreg）**：时间外推 ΔAUC = +0.067（95% CI [+0.037, +0.095]，P(>0)=1.00）——ML 显著优于 recency；同期 OOF 只有 +0.058，说明这不是"同期拆分注水"。
-2. **快检数字复现**：可行性快检（200 人，logreg）外推 0.697 → 正式版（400 人）0.695，口径落地无漂移。
-3. **hgb 未达标**（+0.004，CI [−0.039, +0.045]）：当前超参在该数据量下过拟合；诊断实验显示强正则可到 ~0.68，但调参必须在训练侧内层 CV 做，留待 v2。
-4. **类型占比无增量**（外推 ΔAUC 负）→ 不做复杂特征工程；长窗计数是信号主力。
+1. **M1 达标（logreg）**：时间外推 ΔAUC = +0.046（95% CI [+0.022, +0.069]，P(>0)=1.00）——ML 仍显著优于 recency；同期 OOF ΔAUC +0.062，不是"同期拆分注水"。
+2. **扩样后判别力回落但优势仍在**：可行性快检（200 人，logreg）外推 0.697 → 400 人 0.695 → 1,000 人 0.645；样本更 heterogeneous 后 AUC 下降，但相对 recency 的 ΔAUC 仍显著为正（0.599 → 0.645）。
+3. **hgb 未达标**（+0.022，CI [−0.010, +0.052]，P(>0)=0.90）：1,000 人复核仍未过验收线。**决策：维持 2026-10-31 冻结 logreg / trunk 为部署基线，hgb 留作离线挑战者，2,000 人后再评估是否重启。**
+4. **类型占比无稳定增量**（时间外推 logreg −0.010 / hgb −0.032）→ 不做复杂特征工程；长窗计数是信号主力。
 
 ---
 
@@ -84,7 +88,7 @@ data/processed/silence/       （本地，不入公开仓；仅聚合指标与 u
 
 ```bash
 # 在仓库根目录执行（前置：L2 timeline.jsonl + 原始采集索引）
-python -m silence_risk.run_silence                     # 默认：400 人口径 + 双跑校验
+python -m silence_risk.run_silence                     # 默认：当前 L2 时间线（现 1,000 人）+ 双跑校验
 python -m silence_risk.run_silence --no-verify          # 快路径
 python -m silence_risk.run_silence --feature-set trunk_types   # 消融用
 python -m silence_risk.tests                            # 测试（也可 pytest silence_risk/tests.py）
@@ -112,7 +116,7 @@ CLI：`--timeline --index --out --horizon --step --pre-window --pred-window --mi
 2. **公开沉默 ≠ 流失**：只能观测公开行为痕，用户可能仍在使用只是不公开发言。
 3. **可见历史 ≠ 完整历史**：分页可见范围限制（左截断 16.2% 已标记 + 子集复核）。
 4. **单快照**：每个用户只有一次 `fetched_at`；采集节奏变化会改变右截断位置。
-5. **模型族有限**：logreg / hgb 未做超参搜索（hgb 调参需内层 CV，v2）；维持"简单可信"优先。
+5. **模型族有限**：部署模型已冻结为 logreg / trunk（简单、可校准）；hgb 调参需内层 CV，暂缓到扩样后 v2；维持"简单可信"优先。
 6. **无在线接口**：本层只做离线评测，尚未产出可加载的模型文件（v2 再谈）。
 
 ---

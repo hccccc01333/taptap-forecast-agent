@@ -1,7 +1,7 @@
 {
  "report_version": "s5v0",
- "generated_at": "2026-10-05T19:28:09+08:00",
- "inputs_fingerprint": "47ccdef609438562",
+ "generated_at": "2026-11-01T17:16:42+08:00",
+ "inputs_fingerprint": "49a06d04f15a8e57",
  "sources": {
   "data/synthetic/_manifest.json": {
    "sha256": "e33c4008c496a32b",
@@ -24,19 +24,19 @@
    "rows": 29400
   },
   "data/synthetic/harness/s4_metrics.json": {
-   "sha256": "3594291c69c8d5c7",
+   "sha256": "a97fb9087a1e0ee5",
    "rows": null
   },
   "data/synthetic/harness/s4_trace.jsonl": {
-   "sha256": "b8578814a55139d3",
+   "sha256": "6429e1e9da596f6d",
    "rows": 14
   },
   "data/processed/user_features/_manifest.json": {
-   "sha256": "a75dda1b99b5ebe1",
+   "sha256": "8d9497a7ec267b59",
    "rows": null
   },
   "data/processed/user_insights/_manifest.json": {
-   "sha256": "c679cc55f0fd34da",
+   "sha256": "d369a3e68ba34e9d",
    "rows": null
   }
  },
@@ -57,15 +57,19 @@
   "s2_recall_model_hgb_at_k20": 2.1861,
   "s2_recall_oracle_struct_at_k20": 2.3028,
   "s3_linucb_audit_vs_oracle": 0.803511,
-  "s4_with_critic_veto_rate": 0.025,
-  "s4_with_critic_audit_vs_oracle": 0.787888,
-  "real_track_users": 200,
-  "real_track_events": 9521
+  "s4_with_critic_veto_rate": 0.045,
+  "s4_with_critic_audit_vs_oracle": 0.652666,
+  "real_track_users": 1000,
+  "real_track_events": 31362
  },
  "outputs": {
   "index.html": {
-   "bytes": 27004,
-   "sha256": "49486593ae95cdbd"
+   "bytes": 27077,
+   "sha256": "1447d331c845937a"
+  },
+  "_snapshot.json": {
+   "bytes": 16971,
+   "sha256": "eb0a882d83557075"
   }
  },
  "determinism": {

@@ -5,7 +5,7 @@
     extract_features.py 按本文件决定列顺序与取值，feature_dict.csv
     也从这里导出 —— 文档与实现不会漂移。
 
-    （与 L2_features/README.md §3 一一对应；改口径 = 改这里 + 升
+    （与 user_features/README.md §3 一一对应；改口径 = 改这里 + 升
     FEATURE_VERSION，然后重跑。）
 """
 from __future__ import annotations

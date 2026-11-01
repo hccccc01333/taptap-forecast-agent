@@ -13,11 +13,11 @@
     3) 论文口径引用 —— 文献中的社区行为参数（本脚本不处理）
 
 用法（Windows PowerShell，勿用 &&）
-  python scripts/reddit_calibration.py selftest          # 分页游标逻辑自检（无网络）
-  python scripts/reddit_calibration.py all --pilot       # 小样本全链路验证（1 天 / tenure=8）
-  python scripts/reddit_calibration.py collect           # 全量采集（可中断，重跑自动续传）
-  python scripts/reddit_calibration.py analyze           # 全量分析（产出 stats / params / report）
-  python scripts/reddit_calibration.py all               # 采集 + 分析
+  python calibration/reddit_calibration.py selftest          # 分页游标逻辑自检（无网络）
+  python calibration/reddit_calibration.py all --pilot       # 小样本全链路验证（1 天 / tenure=8）
+  python calibration/reddit_calibration.py collect           # 全量采集（可中断，重跑自动续传）
+  python calibration/reddit_calibration.py analyze           # 全量分析（产出 stats / params / report）
+  python calibration/reddit_calibration.py all               # 采集 + 分析
 
 冻结配置（2023 Q1，全程 UTC）
   采集窗口    2023-02-20 ~ 2023-02-26（周一~周日，逐日全量采集）

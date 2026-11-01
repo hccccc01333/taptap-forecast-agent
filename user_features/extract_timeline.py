@@ -15,7 +15,7 @@
     · event_id = sha1(uid_hash + event_type + source_id) 前 16 位，幂等键。
 
 运行（在仓库根目录）：
-    python L2_features/extract_timeline.py
+    python user_features/extract_timeline.py
 """
 from __future__ import annotations
 

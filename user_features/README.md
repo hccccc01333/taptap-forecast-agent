@@ -17,7 +17,7 @@
 L1  data/raw/user_profile/<uid_hash>.json     200 人 × 14 面原始 JSON
         │   （只读，不改写原始域）
         ▼
-L2_features/
+user_features/
         ├── extract_features.py      聚合特征：每用户一行（宽表）
         ├── extract_timeline.py      行为时间线：一事件一行
         └── feature_dict           特征字典（自动导出，口径可查）
@@ -292,7 +292,7 @@ data/processed/user_features/
 ## 11. 目录与运行
 
 ```
-L2_features/
+user_features/
 ├── README.md              本设计文档
 ├── feature_dict.py        特征字典（单一真源：列顺序 / 口径 / 导出）
 ├── extract_features.py    ① 用户级特征表（features.csv + parquet + feature_dict.csv + _manifest.json）
@@ -302,8 +302,8 @@ L2_features/
 
 ```bash
 # 在仓库根目录执行（先①后②；②会向 _manifest.json 补充 timeline 段）
-python L2_features/extract_features.py
-python L2_features/extract_timeline.py
+python user_features/extract_features.py
+python user_features/extract_timeline.py
 
 # 常用参数：--limit N 小样试跑；--in-dir/--out-dir 改路径；--no-parquet 跳过 parquet
 ```

@@ -46,20 +46,20 @@ python -m harness.loop
 #    与一个自定的哈希盐；两者通过环境变量或本地 .env 提供（不入库）：
 #      TAPTAP_X_UA=xxx   TAPTAP_HASH_SALT=xxx
 #    ① 种子池：从多款游戏评价里收公开用户 id（建议 5–8 款不同品类）
-python L1_data_source/collectors/taptap/collect_seed_pool.py --app-ids <游戏id1>,<游戏id2>
+python ingestion/collectors/taptap/collect_seed_pool.py --app-ids <游戏id1>,<游戏id2>
 #    ② 小批采集（先 5–10 人验证接口与限速，再日常慢跑）
-python L1_data_source/collectors/taptap/run_batch.py --daily-users 10
+python ingestion/collectors/taptap/run_batch.py --daily-users 10
 
 # 2) 特征层（L2）：五维特征表 + 行为时间线
-python L2_features/extract_features.py
-python L2_features/extract_timeline.py
+python user_features/extract_features.py
+python user_features/extract_timeline.py
 
 # 3) 洞察层（L3）：活跃度 / 兴趣迁移 / 流失风险 → facts 契约
-python L3_insights/app_tag_lookup.py
-python L3_insights/model_activity.py
-python L3_insights/model_churn.py
-python L3_insights/model_migration.py
-python L3_insights/build_facts.py
+python insights/app_tag_lookup.py
+python insights/model_activity.py
+python insights/model_churn.py
+python insights/model_migration.py
+python insights/build_facts.py
 
 # 4) （M1）沉默预测正式版：公开行为痕 → 未来 30 天沉默风险，双协议评测 + 双跑校验（需先跑 2）
 python -m silence_risk.run_silence
@@ -93,8 +93,9 @@ python -m agent_eval.regression                      # mock 回归：双跑一�
 python -m agent_eval.regression --model llm --repeat 3   # 端到端：多次执行口径的任务成功率
 
 # 12) （S5）展示层：全链路产出汇总为静态自包含 HTML 报告（离线直开，含双跑校验）
-python -m report.build_report                        # 生成 report/index.html + _manifest.json
-python -m report.tests                               # 自包含 / 数字对源 / 隐私扫描测试
+python -m report.build_report                        # 生成 report/index.html + _snapshot.json + _manifest.json
+python -m report.tests                               # 自包含 / 数字对源 / 隐私扫描 / 产物新鲜度测试
+python -m report.freshness                           # 已提交产物 vs 当前输入（CI 步骤；缺 data/ 时只校验产物完整性）
 ```
 
 > L2 / L3 需要本地产出的原始数据（`data/raw/user_profile/`）。
@@ -102,27 +103,32 @@ python -m report.tests                               # 自包含 / 数字对源 
 > 只保留代码与聚合校准结果；S1 模拟器的合成数据也不随仓分发——任何人可用
 > `python -m simulator.run_sim --no-fit --seed <种子>` 离线重生成（逐字节可复现）。
 
-## 4. 实测结果（2026-10-04 pilot 200 人；2026-10-06 扩采 400 人）
+## 4. 实测结果（2026-10-04 pilot 200 人；2026-11-01 扩采 1,000 人）
 
 | 环节 | 产出 | 关键数字 |
 |---|---|---|
-| L1 采集 | 每人 14 个公开数据面原始 JSON | 200 人，条目 ≈ 25,700；截断 7 人（已标记 `truncated_surfaces`） |
-| L2 特征 | `features.csv`（400 × 99，五维 `id_/act_/taste_/rel_/inf_`）+ `timeline.jsonl` | 15,603 个行为事件（`time_kind = exact / approx / unknown`） |
-| L3 洞察 | `facts.jsonl`（Agent 唯一入口） | 400 行；活跃度五档 99/100/100/60/41；流失档 active 195 · d30 21 · **d60 131** · d90 48 · unknown 5 |
+| L1 采集 | 每人 14 个公开数据面原始 JSON | 1,000 人（原始 JSON 1,000 份）；截断 / 错误率见 L2 复核 |
+| L2 特征 | `features.csv`（1,000 × 99，五维 `id_/act_/taste_/rel_/inf_`）+ `timeline.jsonl` | 31,362 个行为事件（`time_kind = exact / approx / unknown`）；截断 427 人（42.7%）、错误 68 人（6.8%） |
+| L3 洞察 | `facts.jsonl`（Agent 唯一入口） | 1,000 行；活跃度五档 249/249/251/150/101；流失档 active 430 · d30 295 · **d60 43** · d90 207 · churned 2 · unknown 23；迁移可判定 89 人（8.9%） |
 | 复现性 | 双跑逐字节一致；版本 / 锚点 / 输入指纹冻结 | `_manifest.json`（L2 / L3 各一份） |
-| Harness | 六环节骨架 + facts 契约层 + **真实主链（facts→决策）** + **S4 真干预接入**（离线评测沙箱） | `python -m harness.run_real_agent`（200 人 facts：沉默占比 78.5%＝参考线 1.57 倍；人群 157 人；单批队列 50：control 43 / rec 7 / recall 0，剩 107 名额；实验 treatment 4 / holdout 3；双跑一致）/ `python -m harness.run_agent`（沙箱双模式演示：否决率 2.5%，审计得分 0.788 = oracle 的 78.8%） |
-| S5 展示层 | [`report/index.html`](./report/index.html)（静态自包含，离线直开） | 9 节：真实轨 L1–L3 + S1–S4 关键数字 + 诚实边界；双跑逐字节一致（输入指纹冻结在 `_manifest.json`） |
-| M1 沉默预测 | [`silence_risk/`](./silence_risk/)：面板 → 特征 → 双协议评测（`silencev1`） | 400 人时间线：3,212 样本 / 360 用户；**时间外推 AUC 0.695 vs recency 0.628**（ΔAUC +0.067，95%CI [+0.037, +0.095]）→ M1 达标（工件默认部署已对齐验收配置 logreg / trunk）；hgb 未显著（过拟合，待调参） |
-| Agent 洞察链（P1） | [`harness/run_insight_agent.py`](./harness/run_insight_agent.py) + [`agent_eval/`](./agent_eval/)（7 场景，v2） | mock 9 步 8 工具收工（400 人 facts → cohort 54 人 13.5% → 干预队列 20 人 → 报告 n=54）；评测：7 场景硬期望通过率 **1.0**、严格任务成功率 **6/7**（负向场景 `tool_outage` 期望不达标＝正确行为：收工门拒放行 4 次、不虚报成功）、错误恢复 **4/4**、越权执行 **0**、双跑逐值一致 True |
+| Harness | 六环节骨架 + facts 契约层 + **真实主链（facts→决策）** + **S4 真干预接入**（离线评测沙箱） | `python -m harness.run_real_agent --batch 50`（1,000 人 facts：`inactive_share` 25.2%（参考线 50%，`exceeds=False`）；人群 250 人（25.0%）；单批队列 50：control 13 / rec 34 / recall 3，剩 200 名额；实验 treatment 18 / holdout 19（候选 37）；双跑一致）/ `python -m harness.run_agent`（沙箱双模式演示：否决率 4.5%，审计得分 0.653 = oracle 的 65.3%） |
+| S5 展示层 | [`report/index.html`](./report/index.html)（静态自包含，离线直开） | 9 节：真实轨 L1–L3（**1,000 人 / 31,362 事件**）+ S1–S4 关键数字（S4 否决率 4.5%）+ 诚实边界；双跑逐字节一致；`_snapshot.json` + [`report.freshness`](./report/freshness.py) 校验「已提交产物 vs 当前输入」 |
+| M1 沉默预测 | [`silence_risk/`](./silence_risk/)：面板 → 特征 → 双协议评测（`silencev1`） | 1,000 人时间线：7,490 样本 / 845 用户；**时间外推 AUC 0.645 vs recency 0.599**（ΔAUC +0.046，95%CI [+0.022, +0.069]）→ M1 达标；**部署决策：冻结 logreg / trunk 基线，hgb 仅保留离线挑战者**（外推 ΔAUC +0.022，CI [−0.010, +0.052] 含 0） |
+| Agent 洞察链（P1） | [`harness/run_insight_agent.py`](./harness/run_insight_agent.py) + [`agent_eval/`](./agent_eval/)（7 场景，v2） | mock 9 步 8 工具收工（1,000 人 facts → cohort 199 人 19.9% → 干预队列 20 人（control 0 / rec 18 / recall 2）→ 报告 n=199）；评测：7 场景硬期望通过率 **1.0**、严格任务成功率 **6/7**（负向场景 `tool_outage` 期望不达标＝正确行为：收工门拒放行 4 次、不虚报成功）、错误恢复 **4/4**、越权执行 **0**、双跑逐值一致 True |
 
-> 2026-10-11：L3 已重跑对齐 400 人（facts 400 行；洞察主链已复跑为 400 人口径），
-> 沉默预测工件默认部署已对齐时间外推验收配置（logreg / trunk）；
-> 上表 L1 / Harness（真实主链）/ S5 行为 200 人批次数字，L2 / L3 / M1 / Agent 洞察链行为 400 人口径；
+> 2026-11-01：S5 报告已重建，真实轨更新为 1,000 人 / 31,362 事件、S4 更新为最新工件（否决率 4.5%）；
+> 同时新增 `_snapshot.json` 与 `report.freshness`（CI 产物完整性 / 本地新鲜度校验）。
+> L3 已重跑对齐 1,000 人（facts 1,000 行；洞察主链已复跑为 1,000 人口径）；
+> 沉默预测部署冻结为 logreg / trunk（hgb 保留离线挑战者，不部署）。
+> 扩采期间网络抖动导致 68 人采集错误、427 人截断；L2 保留错误标记，样本口径为「落盘 1,000 人」。
+> 上表 L1 / L2 / L3 / M1 / S5 / Harness / Agent 洞察链均为 1,000 人口径；
 > P1 行（Agent 洞察链与评测）为 mock 模型口径（真实 LLM 端到端评测需自备 `LLM_API_KEY`）。
 
 ## 5. 诚实边界（随结论一起引用）
 
-- **样本**：200 人 pilot，来自「近期发表过评价 / 动态」的用户，`recency_days` 中位 81 天 → 结论不代表全站。
+- **样本**：200 人 pilot 起步、当前扩采至 1,000 人，来自「近期发表过评价 / 动态」的用户，
+  `recency_days` 中位 31.2 天 → 结论仍不代表全站；L2 截断 427 人（42.7%）、
+  采集错误 68 人（6.8%），跨批分布漂移需随批复核。
 - **流失标签**：单快照、无纵向回访 → 命名 `observed_inactivity`（公开活动沉默代理），**不是**平台真实流失；
   阈值 `calibration_status = uncalibrated`（未经运营反馈校准）。
 - **真实主链的干预臂**：来自启发式风险分档（`risk_band_heuristic_v0`，risk_score → recall / rec / control），
@@ -136,12 +142,12 @@ python -m report.tests                               # 自包含 / 数字对源 
 ## 6. 仓库结构
 
 ```
-├── L1_data_source/collectors/taptap/   # 采集器（限速 / 断点续跑 / 403 不重试 / PII 哈希）
+├── ingestion/collectors/taptap/        # 采集器（限速 / 断点续跑 / 403 不重试 / PII 哈希）
 │   ├── crawl_user_profile.py           #   用户画像：14 个公开数据面
 │   ├── collect_seed_pool.py            #   种子池：多游戏评价 → 公开用户 id 池
 │   └── run_batch.py                    #   批次运行器：日预算慢跑 / 自动暂停 / 失败队列
-├── L2_features/                        # 特征层：feature_dict 单一真源 + 特征表 + 时间线
-├── L3_insights/                        # 洞察层：活跃度 M1 / 迁移 M2 / 流失 M3 → facts 契约
+├── user_features/                      # 特征层：feature_dict 单一真源 + 特征表 + 时间线
+├── insights/                           # 洞察层：活跃度 M1 / 迁移 M2 / 流失 M3 → facts 契约
 ├── harness/                            # 自研 Agent Harness：六组件骨架 + 真实主链（facts→干预队列/实验分组）+ 沙箱接入层（bandit 工具 + Critic）+ 洞察主链（8 业务工具 + LLM 动态决策）
 ├── agent_eval/                         # Agent 评测（P1）：7 场景任务集（v2：成功口径三档）+ 决策/安全/恢复指标 + mock / LLM 双模式回归
 ├── simulator/                          # S1 用户模拟器：合成人口 / 三臂效应 / 日步长配对环境 / 真值 CATE
@@ -149,21 +155,23 @@ python -m report.tests                               # 自包含 / 数字对源 
 ├── bandit/                             # S3 Bandit：部分反馈世界 + LinUCB/Thompson + 在线/审计两层评测
 ├── silence_risk/                       # M1 沉默预测：面板口径 + 多窗特征 + 双协议评测（外推验收 recency 基线）
 ├── report/                             # S5 展示层：全链路产出 → 静态自包含 HTML 报告（零依赖 / 离线直开）
-├── scripts/reddit_calibration.py      # Reddit 公开数据 → 模拟器参数校准（分布锚点，非主锚）
-├── calibration/                       # 校准产出（聚合参数与报告；原始抓取不入库）
+├── calibration/                       # 校准脚本 + 校准产出（聚合参数与报告；原始抓取不入库）
+│   └── reddit_calibration.py          #   Reddit 公开数据 → 模拟器参数校准（分布锚点，非主锚）
 └── data/                              # 本地数据域（不入库）：raw / processed
 ```
 
 ## 7. 扩采节奏（到 1000–2000 人）
 
 ```bash
-python L1_data_source/collectors/taptap/collect_seed_pool.py --app-ids <多款游戏>
-python L1_data_source/collectors/taptap/run_batch.py --daily-users 20 --target-total 2000
+python ingestion/collectors/taptap/collect_seed_pool.py --app-ids <多款游戏>
+python ingestion/collectors/taptap/run_batch.py --daily-users 20 --target-total 2000
 ```
 
 - 每日小批 + 请求限速；**403/429 自动暂停整批**（wishlist 的 403 属用户隐私设置，不计入）。
 - 台阶 **500 / 1000 / 2000 人**：跨台阶时运行器会提示——此时暂停扩采，重跑 L2 / L3，
   复盘截断率（`truncated_surfaces`）与分布漂移（锚点冻结，跨批可比）。
+- 当前状态：**已站稳 1,000 人台阶**（2026-11-01），L2 / L3 与全链路已按台阶复跑；
+  下一台阶 2,000 人。
 
 ## 8. Roadmap（v2：模拟环境轨）
 

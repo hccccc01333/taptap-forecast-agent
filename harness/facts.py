@@ -2,7 +2,7 @@
 
 学习点：Agent 的"事实"从哪来、怎么读，为什么要把读取单独成层？
     L3 已经把三模型（活跃度 / 兴趣迁移 / 流失风险）压成一行一用户的
-    `facts.jsonl`（口径见 L3_insights/README.md §4）。本文件只做两件事：
+    `facts.jsonl`（口径见 insights/README.md §4）。本文件只做两件事：
       1. 把 facts **只读**加载进来（一用户一条），提供安全访问器；
       2. 给出 facts 字段 → 六个业务环节的**默认映射**（契约，可被覆盖）。
     它**不做**任何策略判断、不生成结论——"何时调用、如何决策"是 Agent
@@ -80,7 +80,7 @@ def load_facts(path: Path | str = DEFAULT_FACTS_PATH) -> "FactsStore":
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(
-            f"缺 facts 文件：{p}（先跑 L3_insights/build_facts.py）"
+            f"缺 facts 文件：{p}（先跑 insights/build_facts.py）"
         )
     facts: dict[str, dict] = {}
     with p.open(encoding="utf-8") as f:

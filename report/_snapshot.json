@@ -1,0 +1,1114 @@
+{
+ "report_version": "s5v0",
+ "stats": {
+  "s1": {
+   "seed": 7,
+   "n_users": 500,
+   "days": 14,
+   "window": 7,
+   "population_path": "fit",
+   "fit_rows": 200,
+   "act30_gt0_share": 0.104,
+   "arms": {
+    "control": {
+     "label": "对照（不触达）",
+     "tau": 0.0,
+     "reward": 0.0
+    },
+    "rec": {
+     "label": "个性化内容推荐",
+     "tau": 0.1251,
+     "reward": -0.37
+    },
+    "recall": {
+     "label": "沉默用户召回提醒",
+     "tau": 2.4694,
+     "reward": 1.356
+    }
+   }
+  },
+  "s2": {
+   "seed": 11,
+   "n_users": 6000,
+   "reference_k_pct": 20,
+   "population_path": "default",
+   "n_train": 4200,
+   "n_holdout": 1800,
+   "fidelity": [
+    {
+     "protocol": "rct",
+     "arm": "rec",
+     "learner": "hgb",
+     "tau_hat": 0.1316,
+     "tau_struct": 0.1436,
+     "bias": -0.012,
+     "spearman_struct": 0.4272
+    },
+    {
+     "protocol": "rct",
+     "arm": "rec",
+     "learner": "ridge",
+     "tau_hat": 0.1648,
+     "tau_struct": 0.1436,
+     "bias": 0.0212,
+     "spearman_struct": 0.5463
+    },
+    {
+     "protocol": "rct",
+     "arm": "recall",
+     "learner": "hgb",
+     "tau_hat": 1.9814,
+     "tau_struct": 1.9746,
+     "bias": 0.0068,
+     "spearman_struct": 0.868
+    },
+    {
+     "protocol": "rct",
+     "arm": "recall",
+     "learner": "ridge",
+     "tau_hat": 1.9643,
+     "tau_struct": 1.9746,
+     "bias": -0.0103,
+     "spearman_struct": 0.9107
+    },
+    {
+     "protocol": "full",
+     "arm": "rec",
+     "learner": "hgb",
+     "tau_hat": 0.1451,
+     "tau_struct": 0.1436,
+     "bias": 0.0014,
+     "spearman_struct": 0.5379
+    },
+    {
+     "protocol": "full",
+     "arm": "rec",
+     "learner": "ridge",
+     "tau_hat": 0.1516,
+     "tau_struct": 0.1436,
+     "bias": 0.008,
+     "spearman_struct": 0.5594
+    },
+    {
+     "protocol": "full",
+     "arm": "recall",
+     "learner": "hgb",
+     "tau_hat": 1.9381,
+     "tau_struct": 1.9746,
+     "bias": -0.0365,
+     "spearman_struct": 0.9258
+    },
+    {
+     "protocol": "full",
+     "arm": "recall",
+     "learner": "ridge",
+     "tau_hat": 1.9173,
+     "tau_struct": 1.9746,
+     "bias": -0.0574,
+     "spearman_struct": 0.9151
+    }
+   ],
+   "policy_reference": {
+    "rct": {
+     "rec": {
+      "model_hgb": 0.0472,
+      "model_ridge": 0.1417,
+      "random": -0.3678,
+      "oracle_struct": 0.1611,
+      "oracle_ind": 0.1611
+     },
+     "recall": {
+      "model_hgb": 2.1861,
+      "model_ridge": 1.9444,
+      "random": 0.9472,
+      "oracle_struct": 2.3028,
+      "oracle_ind": 2.7639
+     }
+    },
+    "full": {
+     "rec": {
+      "model_hgb": 0.15,
+      "model_ridge": 0.1611,
+      "random": -0.3678,
+      "oracle_struct": 0.1611,
+      "oracle_ind": 0.1611
+     },
+     "recall": {
+      "model_hgb": 2.2472,
+      "model_ridge": 1.9083,
+      "random": 0.9472,
+      "oracle_struct": 2.3028,
+      "oracle_ind": 2.7639
+     }
+    }
+   },
+   "calibration": [
+    {
+     "bin": 1,
+     "hat": 0.0908,
+     "struct": 0.7712
+    },
+    {
+     "bin": 2,
+     "hat": 0.693,
+     "struct": 0.9194
+    },
+    {
+     "bin": 3,
+     "hat": 0.9789,
+     "struct": 1.105
+    },
+    {
+     "bin": 4,
+     "hat": 1.2626,
+     "struct": 1.3354
+    },
+    {
+     "bin": 5,
+     "hat": 1.5907,
+     "struct": 1.5968
+    },
+    {
+     "bin": 6,
+     "hat": 1.9506,
+     "struct": 1.8549
+    },
+    {
+     "bin": 7,
+     "hat": 2.3647,
+     "struct": 2.4119
+    },
+    {
+     "bin": 8,
+     "hat": 2.9707,
+     "struct": 2.8273
+    },
+    {
+     "bin": 9,
+     "hat": 3.6132,
+     "struct": 3.3943
+    },
+    {
+     "bin": 10,
+     "hat": 4.2991,
+     "struct": 3.5299
+    }
+   ]
+  },
+  "s3": {
+   "n_online": 4200,
+   "n_audit": 1800,
+   "policies": [
+    {
+     "policy": "linucb",
+     "mean_reward": 1.080952,
+     "head20": -0.025,
+     "tail20": 1.15,
+     "cum_regret": 1422.0,
+     "audit_mean": 1.118889,
+     "audit_frac": 0.803511,
+     "share_recall": 0.755714,
+     "oracle_mean": 1.419524
+    },
+    {
+     "policy": "thompson",
+     "mean_reward": 1.084286,
+     "head20": 0.225,
+     "tail20": 1.15,
+     "cum_regret": 1408.0,
+     "audit_mean": 1.119167,
+     "audit_frac": 0.80371,
+     "share_recall": 0.76119,
+     "oracle_mean": 1.419524
+    },
+    {
+     "policy": "random",
+     "mean_reward": 0.191786,
+     "head20": 0.65,
+     "tail20": 0.025,
+     "cum_regret": 5156.5,
+     "audit_mean": 0.247222,
+     "audit_frac": 0.177538,
+     "share_recall": 0.341667,
+     "oracle_mean": 1.419524
+    },
+    {
+     "policy": "fixed_control",
+     "mean_reward": 0.0,
+     "head20": 0.0,
+     "tail20": 0.0,
+     "cum_regret": 5962.0,
+     "audit_mean": 0.0,
+     "audit_frac": 0.0,
+     "share_recall": 0.0,
+     "oracle_mean": 1.419524
+    },
+    {
+     "policy": "fixed_rec",
+     "mean_reward": -0.34619,
+     "head20": -0.5,
+     "tail20": 0.1,
+     "cum_regret": 7416.0,
+     "audit_mean": -0.328333,
+     "audit_frac": -0.235787,
+     "share_recall": 0.0,
+     "oracle_mean": 1.419524
+    },
+    {
+     "policy": "fixed_recall",
+     "mean_reward": 1.000476,
+     "head20": 0.75,
+     "tail20": 0.7,
+     "cum_regret": 1760.0,
+     "audit_mean": 0.973889,
+     "audit_frac": 0.699382,
+     "share_recall": 1.0,
+     "oracle_mean": 1.419524
+    },
+    {
+     "policy": "oracle",
+     "mean_reward": 1.419524,
+     "head20": 1.1,
+     "tail20": 1.275,
+     "cum_regret": 0.0,
+     "audit_mean": 1.3925,
+     "audit_frac": 1.0,
+     "share_recall": 0.400476,
+     "oracle_mean": 1.419524
+    }
+   ],
+   "curve": {
+    "linucb": [
+     [
+      105,
+      0.575472
+     ],
+     [
+      210,
+      0.838863
+     ],
+     [
+      315,
+      0.887658
+     ],
+     [
+      420,
+      1.003563
+     ],
+     [
+      525,
+      1.028517
+     ],
+     [
+      630,
+      0.987322
+     ],
+     [
+      735,
+      1.05163
+     ],
+     [
+      840,
+      1.137337
+     ],
+     [
+      945,
+      1.171247
+     ],
+     [
+      1050,
+      1.140818
+     ],
+     [
+      1155,
+      1.105536
+     ],
+     [
+      1260,
+      1.084853
+     ],
+     [
+      1365,
+      1.06735
+     ],
+     [
+      1470,
+      1.047587
+     ],
+     [
+      1575,
+      1.071701
+     ],
+     [
+      1680,
+      1.068412
+     ],
+     [
+      1785,
+      1.06243
+     ],
+     [
+      1890,
+      1.06716
+     ],
+     [
+      1995,
+      1.083918
+     ],
+     [
+      2100,
+      1.083532
+     ],
+     [
+      2205,
+      1.084542
+     ],
+     [
+      2310,
+      1.088706
+     ],
+     [
+      2415,
+      1.104098
+     ],
+     [
+      2520,
+      1.107695
+     ],
+     [
+      2625,
+      1.098819
+     ],
+     [
+      2730,
+      1.091725
+     ],
+     [
+      2835,
+      1.088858
+     ],
+     [
+      2940,
+      1.085175
+     ],
+     [
+      3045,
+      1.070584
+     ],
+     [
+      3150,
+      1.059822
+     ],
+     [
+      3255,
+      1.058507
+     ],
+     [
+      3360,
+      1.061886
+     ],
+     [
+      3465,
+      1.062897
+     ],
+     [
+      3570,
+      1.065108
+     ],
+     [
+      3675,
+      1.06216
+     ],
+     [
+      3780,
+      1.06374
+     ],
+     [
+      3885,
+      1.06755
+     ],
+     [
+      3990,
+      1.076923
+     ],
+     [
+      4095,
+      1.069092
+     ]
+    ],
+    "thompson": [
+     [
+      105,
+      0.504717
+     ],
+     [
+      210,
+      0.812796
+     ],
+     [
+      315,
+      0.857595
+     ],
+     [
+      420,
+      0.97981
+     ],
+     [
+      525,
+      1.035171
+     ],
+     [
+      630,
+      0.994453
+     ],
+     [
+      735,
+      1.04144
+     ],
+     [
+      840,
+      1.131391
+     ],
+     [
+      945,
+      1.167019
+     ],
+     [
+      1050,
+      1.141294
+     ],
+     [
+      1155,
+      1.103374
+     ],
+     [
+      1260,
+      1.086836
+     ],
+     [
+      1365,
+      1.068448
+     ],
+     [
+      1470,
+      1.047927
+     ],
+     [
+      1575,
+      1.073921
+     ],
+     [
+      1680,
+      1.07555
+     ],
+     [
+      1785,
+      1.069709
+     ],
+     [
+      1890,
+      1.076943
+     ],
+     [
+      1995,
+      1.096443
+     ],
+     [
+      2100,
+      1.093527
+     ],
+     [
+      2205,
+      1.092475
+     ],
+     [
+      2310,
+      1.096495
+     ],
+     [
+      2415,
+      1.112376
+     ],
+     [
+      2520,
+      1.113447
+     ],
+     [
+      2625,
+      1.10377
+     ],
+     [
+      2730,
+      1.096668
+     ],
+     [
+      2835,
+      1.093618
+     ],
+     [
+      2940,
+      1.089255
+     ],
+     [
+      3045,
+      1.073703
+     ],
+     [
+      3150,
+      1.062996
+     ],
+     [
+      3255,
+      1.061732
+     ],
+     [
+      3360,
+      1.064415
+     ],
+     [
+      3465,
+      1.066647
+     ],
+     [
+      3570,
+      1.068468
+     ],
+     [
+      3675,
+      1.067193
+     ],
+     [
+      3780,
+      1.068765
+     ],
+     [
+      3885,
+      1.071539
+     ],
+     [
+      3990,
+      1.080807
+     ],
+     [
+      4095,
+      1.07312
+     ]
+    ],
+    "random": [
+     [
+      105,
+      0.198113
+     ],
+     [
+      210,
+      0.201422
+     ],
+     [
+      315,
+      0.137658
+     ],
+     [
+      420,
+      0.220903
+     ],
+     [
+      525,
+      0.189163
+     ],
+     [
+      630,
+      0.187797
+     ],
+     [
+      735,
+      0.226902
+     ],
+     [
+      840,
+      0.272295
+     ],
+     [
+      945,
+      0.278013
+     ],
+     [
+      1050,
+      0.26451
+     ],
+     [
+      1155,
+      0.245242
+     ],
+     [
+      1260,
+      0.247423
+     ],
+     [
+      1365,
+      0.233529
+     ],
+     [
+      1470,
+      0.238273
+     ],
+     [
+      1575,
+      0.244607
+     ],
+     [
+      1680,
+      0.2442
+     ],
+     [
+      1785,
+      0.238242
+     ],
+     [
+      1890,
+      0.224484
+     ],
+     [
+      1995,
+      0.225701
+     ],
+     [
+      2100,
+      0.228939
+     ],
+     [
+      2205,
+      0.224841
+     ],
+     [
+      2310,
+      0.237343
+     ],
+     [
+      2415,
+      0.24048
+     ],
+     [
+      2520,
+      0.234034
+     ],
+     [
+      2625,
+      0.230388
+     ],
+     [
+      2730,
+      0.223544
+     ],
+     [
+      2835,
+      0.220205
+     ],
+     [
+      2940,
+      0.220843
+     ],
+     [
+      3045,
+      0.214872
+     ],
+     [
+      3150,
+      0.211996
+     ],
+     [
+      3255,
+      0.207924
+     ],
+     [
+      3360,
+      0.199345
+     ],
+     [
+      3465,
+      0.202106
+     ],
+     [
+      3570,
+      0.194903
+     ],
+     [
+      3675,
+      0.196681
+     ],
+     [
+      3780,
+      0.199154
+     ],
+     [
+      3885,
+      0.191328
+     ],
+     [
+      3990,
+      0.195816
+     ],
+     [
+      4095,
+      0.192871
+     ]
+    ],
+    "fixed_recall": [
+     [
+      105,
+      0.613208
+     ],
+     [
+      210,
+      0.824645
+     ],
+     [
+      315,
+      0.863924
+     ],
+     [
+      420,
+      0.957245
+     ],
+     [
+      525,
+      0.965779
+     ],
+     [
+      630,
+      0.920761
+     ],
+     [
+      735,
+      0.983696
+     ],
+     [
+      840,
+      1.0761
+     ],
+     [
+      945,
+      1.104651
+     ],
+     [
+      1050,
+      1.079924
+     ],
+     [
+      1155,
+      1.036332
+     ],
+     [
+      1260,
+      1.008723
+     ],
+     [
+      1365,
+      0.991947
+     ],
+     [
+      1470,
+      0.974847
+     ],
+     [
+      1575,
+      0.999365
+     ],
+     [
+      1680,
+      1.011898
+     ],
+     [
+      1785,
+      1.00168
+     ],
+     [
+      1890,
+      1.0
+     ],
+     [
+      1995,
+      1.019038
+     ],
+     [
+      2100,
+      1.012851
+     ],
+     [
+      2205,
+      1.027652
+     ],
+     [
+      2310,
+      1.03029
+     ],
+     [
+      2415,
+      1.046772
+     ],
+     [
+      2520,
+      1.046013
+     ],
+     [
+      2625,
+      1.03313
+     ],
+     [
+      2730,
+      1.024899
+     ],
+     [
+      2835,
+      1.016925
+     ],
+     [
+      2940,
+      1.014621
+     ],
+     [
+      3045,
+      1.005581
+     ],
+     [
+      3150,
+      0.988575
+     ],
+     [
+      3255,
+      0.984029
+     ],
+     [
+      3360,
+      0.989884
+     ],
+     [
+      3465,
+      0.997692
+     ],
+     [
+      3570,
+      0.99776
+     ],
+     [
+      3675,
+      0.991023
+     ],
+     [
+      3780,
+      0.998149
+     ],
+     [
+      3885,
+      0.998456
+     ],
+     [
+      3990,
+      1.011025
+     ],
+     [
+      4095,
+      0.996094
+     ]
+    ]
+   }
+  },
+  "s4": {
+   "seed": 13,
+   "n_users": 800,
+   "cohort": {
+    "size": 401,
+    "share": 0.7161,
+    "rule": "act_30d = 0 且 silence_days ≥ 90（召回效应峰值附近）"
+   },
+   "modes": {
+    "with_critic": {
+     "arms": {
+      "control": 79,
+      "rec": 6,
+      "recall": 115
+     },
+     "batch_size": 200,
+     "batch_mean_reward": 0.845,
+     "veto_count": 9,
+     "veto_rate": 0.045,
+     "online_vs_oracle": 0.655039,
+     "audit_vs_oracle": 0.652666
+    },
+    "no_critic": {
+     "arms": {
+      "control": 75,
+      "rec": 8,
+      "recall": 117
+     },
+     "batch_size": 200,
+     "batch_mean_reward": 0.83,
+     "veto_count": 0,
+     "veto_rate": 0.0,
+     "online_vs_oracle": 0.643411,
+     "audit_vs_oracle": 0.655897
+    }
+   },
+   "trace": {
+    "with_critic": [
+     {
+      "step": 1,
+      "tool": "detect_anomaly",
+      "note": "对照基线互动环比 +17.95%（后半段 vs 前半段）｜人口沉默占比 72.0%"
+     },
+     {
+      "step": 2,
+      "tool": "locate_cohort",
+      "note": "401 人（占在线池 71.6%）；规则：act_30d = 0 且 silence_days ≥ 90（召回效应峰值附近）"
+     },
+     {
+      "step": 3,
+      "tool": "analyze_cause",
+      "note": "沉默中位 295.8 天｜资历中位 1,140 天｜兴趣集中度 0.133"
+     },
+     {
+      "step": 4,
+      "tool": "assess_risk",
+      "note": "90–180 天 138 人 · 180–365 天 96 人 · 365+ 天 167 人"
+     },
+     {
+      "step": 5,
+      "tool": "allocate_interventions",
+      "note": "200 人次 → 对照 79 / 推荐 rec 6 / 召回 recall 115；否决 9（4.5%）｜批次均值 0.8450"
+     },
+     {
+      "step": 6,
+      "tool": "design_experiment",
+      "note": "A/B｜主指标 w1_void_events｜触达 200 人次"
+     },
+     {
+      "step": 7,
+      "tool": "finish",
+      "note": "收工（干预已完成并通过校验）"
+     }
+    ],
+    "no_critic": [
+     {
+      "step": 1,
+      "tool": "detect_anomaly",
+      "note": "对照基线互动环比 +17.95%（后半段 vs 前半段）｜人口沉默占比 72.0%"
+     },
+     {
+      "step": 2,
+      "tool": "locate_cohort",
+      "note": "401 人（占在线池 71.6%）；规则：act_30d = 0 且 silence_days ≥ 90（召回效应峰值附近）"
+     },
+     {
+      "step": 3,
+      "tool": "analyze_cause",
+      "note": "沉默中位 295.8 天｜资历中位 1,140 天｜兴趣集中度 0.133"
+     },
+     {
+      "step": 4,
+      "tool": "assess_risk",
+      "note": "90–180 天 138 人 · 180–365 天 96 人 · 365+ 天 167 人"
+     },
+     {
+      "step": 5,
+      "tool": "allocate_interventions",
+      "note": "200 人次 → 对照 75 / 推荐 rec 8 / 召回 recall 117；否决 0（0.0%）｜批次均值 0.8300"
+     },
+     {
+      "step": 6,
+      "tool": "design_experiment",
+      "note": "A/B｜主指标 w1_void_events｜触达 200 人次"
+     },
+     {
+      "step": 7,
+      "tool": "finish",
+      "note": "收工（干预已完成并通过校验）"
+     }
+    ]
+   }
+  },
+  "real": {
+   "l2": {
+    "version": "l2v1",
+    "n_users": 1000,
+    "events": 31362,
+    "truncated": 427,
+    "by_surface": {
+     "following_app": 400,
+     "feed_review": 31,
+     "favorite_app": 25,
+     "badge": 6,
+     "feed_moment": 21,
+     "fans": 33,
+     "following_user": 38
+    },
+    "errors": 68,
+    "fingerprint": "dc225453b51f65a9"
+   },
+   "l3": {
+    "version": "l3v1",
+    "facts": 1000,
+    "activity_bands": {
+     "mid": 251,
+     "dormant": 249,
+     "low": 249,
+     "high": 150,
+     "top": 101
+    },
+    "activity_mean": 40.28,
+    "churn_stages": {
+     "active": 430,
+     "dormant_30": 295,
+     "dormant_60": 43,
+     "dormant_90": 207,
+     "silent": 0,
+     "churned": 2,
+     "unknown": 23
+    },
+    "churn_mean_risk": 31.82,
+    "migration_available": 89,
+    "migration_insufficient": 911,
+    "migration_shift": 0.5939,
+    "calibration_status": "uncalibrated"
+   },
+   "raw_files": 1000
+  },
+  "inputs_fingerprint": "49a06d04f15a8e57"
+ },
+ "sources": {
+  "data/synthetic/_manifest.json": {
+   "sha256": "e33c4008c496a32b",
+   "rows": null
+  },
+  "data/synthetic/uplift/uplift_metrics.json": {
+   "sha256": "692ef7a854ccf32b",
+   "rows": null
+  },
+  "data/synthetic/uplift/uplift_calibration.csv": {
+   "sha256": "a5c00d5712a80b68",
+   "rows": 80
+  },
+  "data/synthetic/bandit/bandit_summary.csv": {
+   "sha256": "55422723d2285a62",
+   "rows": 7
+  },
+  "data/synthetic/bandit/bandit_curve.csv": {
+   "sha256": "aabcb65d4613d5e9",
+   "rows": 29400
+  },
+  "data/synthetic/harness/s4_metrics.json": {
+   "sha256": "a97fb9087a1e0ee5",
+   "rows": null
+  },
+  "data/synthetic/harness/s4_trace.jsonl": {
+   "sha256": "6429e1e9da596f6d",
+   "rows": 14
+  },
+  "data/processed/user_features/_manifest.json": {
+   "sha256": "8d9497a7ec267b59",
+   "rows": null
+  },
+  "data/processed/user_insights/_manifest.json": {
+   "sha256": "d369a3e68ba34e9d",
+   "rows": null
+  }
+ }
+}

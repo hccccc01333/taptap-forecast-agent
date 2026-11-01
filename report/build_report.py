@@ -31,6 +31,7 @@ from . import REPORT_VERSION
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = PROJECT_ROOT / "report"
+SNAPSHOT_NAME = "_snapshot.json"
 TZ_CN = timezone(timedelta(hours=8))
 
 # 合成轨（S1–S4）：缺任意一份即拒绝生成（退出码 4，附重跑指引）
@@ -782,8 +783,8 @@ def _footer() -> str:
         '先按各模块 README 重跑）。本页零依赖、零 CDN、离线直开，'
         '图表为 Python 生成的 inline SVG，仅含聚合数字。</p>\n'
         '<p>模块：'
-        '<a href="../L1_data_source/">L1 采集</a> · <a href="../L2_features/">L2 特征</a> · '
-        '<a href="../L3_insights/">L3 洞察</a> · <a href="../simulator/">simulator</a> · '
+        '<a href="../ingestion/">L1 采集</a> · <a href="../user_features/">L2 特征</a> · '
+        '<a href="../insights/">L3 洞察</a> · <a href="../simulator/">simulator</a> · '
         '<a href="../uplift/">uplift</a> · <a href="../bandit/">bandit</a> · '
         '<a href="../harness/">harness</a> · <a href="../README.md">根 README</a></p>\n'
         '</footer>'
@@ -912,10 +913,25 @@ def _highlights(stats: dict) -> dict:
     return out
 
 
+def snapshot_payload(run: dict) -> dict:
+    """渲染输入快照（无时间戳）：产物完整性 / 新鲜度校验的唯一比对源。"""
+    return {
+        "report_version": REPORT_VERSION,
+        "stats": run["stats"],
+        "sources": run["sources"],
+    }
+
+
 def write_outputs(run: dict, out_dir: Path, determinism: dict) -> dict:
-    """落盘 index.html + _manifest.json（时间只进 manifest，HTML 逐字节稳定）。"""
+    """落盘 index.html + _snapshot.json + _manifest.json。
+
+    时间只进 manifest；HTML 与输入快照逐字节稳定，便于「已提交产物 vs 当前输入」校验。
+    """
     index_path = out_dir / "index.html"
+    snapshot_path = out_dir / SNAPSHOT_NAME
     _write_text(index_path, run["html"])
+    _write_text(snapshot_path,
+                json.dumps(snapshot_payload(run), ensure_ascii=False, indent=1))
     manifest = {
         "report_version": REPORT_VERSION,
         "generated_at": _now(),
@@ -927,7 +943,11 @@ def write_outputs(run: dict, out_dir: Path, determinism: dict) -> dict:
             "index.html": {
                 "bytes": index_path.stat().st_size,
                 "sha256": _sha16(index_path.read_bytes()),
-            }
+            },
+            SNAPSHOT_NAME: {
+                "bytes": snapshot_path.stat().st_size,
+                "sha256": _sha16(snapshot_path.read_bytes()),
+            },
         },
         "determinism": determinism,
     }
@@ -978,7 +998,8 @@ def main() -> int:
           f"｜S3 审计÷oracle {_pct(hp['s3_linucb_audit_vs_oracle'])}"
           f"｜S4 否决率 {_pct(hp['s4_with_critic_veto_rate'])}")
     out_info = manifest["outputs"]["index.html"]
-    print(f"[done] → {_rel(out_dir)}/index.html（{out_info['bytes']:,} B）＋ _manifest.json")
+    print(f"[done] → {_rel(out_dir)}/index.html（{out_info['bytes']:,} B）"
+          f"＋ {SNAPSHOT_NAME} ＋ _manifest.json")
     if determinism["checked"]:
         print(f"[ok] 双跑一致性：{determinism['identical']}")
     return 0

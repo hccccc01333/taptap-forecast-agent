@@ -11,11 +11,11 @@
     data/processed/user_insights/churn.csv
     data/processed/user_insights/_manifest.json （补 churn 段）
 
-⚠️ 阈值未经运营反馈校准（calibration_status=uncalibrated）。口径见 L3_insights/README.md §3.3。
+⚠️ 阈值未经运营反馈校准（calibration_status=uncalibrated）。口径见 insights/README.md §3.3。
 
 运行（在仓库根目录）：
-    python L3_insights/model_churn.py
-    python L3_insights/model_churn.py --limit 50
+    python insights/model_churn.py
+    python insights/model_churn.py --limit 50
 """
 from __future__ import annotations
 

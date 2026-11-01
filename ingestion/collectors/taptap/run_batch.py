@@ -13,9 +13,9 @@
 
 用法（仓库根目录执行）：
   # ① 小批验证（先跑 5–10 人，确认接口与限速正常）
-  python L1_data_source/collectors/taptap/run_batch.py --daily-users 10
+  python ingestion/collectors/taptap/run_batch.py --daily-users 10
   # ② 日常慢跑（每天 20 人，累计到 2000 人即停）
-  python L1_data_source/collectors/taptap/run_batch.py --daily-users 20 --target-total 2000
+  python ingestion/collectors/taptap/run_batch.py --daily-users 20 --target-total 2000
   # ③ 只评估计划（不联网）：--dry-run
 
 注意：失败队列含明文 user_id，仅存本地（seeds/ 已在 .gitignore，禁止提交）。

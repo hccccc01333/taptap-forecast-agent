@@ -3,7 +3,7 @@
 """L3 · M4 汇总：把 M1/M2/M3 合成 facts.jsonl —— Agent 的唯一输入契约。
 
 一用户一行，只读、不含 L1 原文、不含策略结论（策略由 Agent 生成）。
-契约见 L3_insights/README.md §4。
+契约见 insights/README.md §4。
 
 输入（均只读）：
     data/processed/user_features/features.csv      L2 特征（quality / context 素材）
@@ -18,7 +18,7 @@
     data/processed/user_insights/_manifest.json    （补 coverage_summary / input_fingerprint）
 
 运行（在仓库根目录）：
-    python L3_insights/build_facts.py
+    python insights/build_facts.py
 """
 from __future__ import annotations
 

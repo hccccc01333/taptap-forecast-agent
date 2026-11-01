@@ -15,7 +15,7 @@
   · 种子池 CSV 含明文 user_id，**仅存本地**（seeds/ 已在 .gitignore，禁止提交）。
 
 用法（仓库根目录执行）：
-  python L1_data_source/collectors/taptap/collect_seed_pool.py --app-ids 70253,168332,283303
+  python ingestion/collectors/taptap/collect_seed_pool.py --app-ids 70253,168332,283303
   # 常用：--pages-per-app 5 --sleep 1.5 --out seeds/user_pool.csv
   # 只看配置不联网：--dry-run
 

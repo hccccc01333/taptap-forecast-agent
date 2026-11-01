@@ -21,10 +21,12 @@ data/processed/（L2 / L3 manifest，可选；data/raw 仅数文件个数）
         │  collect()：只读聚合 → stats（统计值）+ sources（每份输入的 sha256 16 位 / 行数）
         ▼
 report/
-        ├── build_report.py  collect → inline SVG 渲染 → index.html + _manifest.json
-        └── tests.py         双跑 / 自包含 / 数字对源 / 缺轨跳过 / 隐私扫描
+        ├── build_report.py  collect → inline SVG 渲染 → index.html + _snapshot.json + _manifest.json
+        ├── freshness.py     已提交产物完整性 / 「产物 vs 当前输入」新鲜度（可单独进 CI）
+        └── tests.py         双跑 / 自包含 / 数字对源 / 缺轨跳过 / 隐私扫描 / 产物新鲜度
         ▼
 report/index.html         （提交进仓：离线直开；仅聚合数字，无逐用户隐私数据）
+report/_snapshot.json     （渲染输入快照：stats + sources，无时间戳；用于产物复现与新鲜度比对）
 report/_manifest.json     （版本 / 输入指纹 / 输出指纹 / 双跑一致）
 ```
 
@@ -35,6 +37,9 @@ report/_manifest.json     （版本 / 输入指纹 / 输出指纹 / 双跑一致
 4. **隐私红线**：全页只有聚合数字；tests 内置扫描（盘符绝对路径 / `uid_hash` / `h_` 用户哈希名 / `ev_` 事件哈希 id 一律不得出现）。
 5. **缺轨降级**：合成轨缺失 → 退出码 4 + 重跑指引（拒绝生成）；真实轨缺失 → 自动跳过该章节。
 6. **deterministic**：CLI 默认双跑一致性校验，不一致拒绝落盘（退出码 3）。
+7. **产物新鲜度**：`_snapshot.json` 是渲染输入的唯一快照；`freshness.py` 先从快照重渲染
+   并与已提交 HTML 逐字节比对（CI 可跑），再在当前 `data/` 齐全时校验「已提交产物 vs
+   当前输入」——上游重跑后未重建报告即失败（本地/带数据 runner 的硬门）。
 
 ---
 
@@ -44,11 +49,11 @@ report/_manifest.json     （版本 / 输入指纹 / 输出指纹 / 双跑一致
 |---|---|---|
 | 1 | `header` | 报告版本 / 输入指纹 / 复现命令 |
 | 2 | `story` | 三问（状态 / 决策 / 反事实）+ 两轨叙事 |
-| 3 | `real-track` | L1–L3 KPI 卡（200 人 / 14 数据面 / 9,521 事件 / 截断 7）+ 活跃五档柱图 + 流失档柱图 + 迁移 + 校准状态 |
+| 3 | `real-track` | L1–L3 KPI 卡（1,000 人 / 14 数据面 / 31,362 事件 / 截断 427）+ 活跃五档柱图 + 流失档柱图 + 迁移 + 校准状态 |
 | 4 | `s1` | 三臂净奖励柱图（0 / −0.37 / +1.36）+ 人口口径 |
 | 5 | `s2` | 保真度表（rct / full × rec / recall × hgb / ridge）+ recall@k20 柱图 + 十分位校准折线 |
 | 6 | `s3` | 七策略对照表 + 在线学习曲线（每 105 步采样，含 oracle 上界虚线）+ 80.4% 标注 |
-| 7 | `s4` | 六环节 + 收工轨迹表（七步）+ 带 / 不带 Critic 对照表 + 2.5% 否决率 |
+| 7 | `s4` | 六环节 + 收工轨迹表（七步）+ 带 / 不带 Critic 对照表 + 4.5% 否决率 |
 | 8 | `limits` | 诚实边界（样本 / 标签 / 行为痕 ≠ 埋点 / 合成世界 / 抽样波动 / 合规） |
 | 9 | `footer` | 复现命令 + 模块相对链接 |
 
@@ -60,26 +65,28 @@ report/_manifest.json     （版本 / 输入指纹 / 输出指纹 / 双跑一致
 
 ```bash
 # 在仓库根目录执行
-python -m report.build_report              # 生成 report/index.html + _manifest.json（含双跑校验）
+python -m report.build_report              # 生成 index.html + _snapshot.json + _manifest.json（含双跑校验）
 python -m report.build_report --no-verify  # 跳过双跑校验（快路径）
 python -m report.tests                     # 测试（也可 pytest report/tests.py）
+python -m report.freshness                 # 产物完整性 + 已提交产物 vs 当前输入（CI 步骤）
 ```
 
 退出码：参数无效 `2`；双跑不一致 `3`（拒绝落盘）；合成轨输入缺失 `4`（附按序重跑指引）。
 
-`_manifest.json` 冻结：报告版本 / 生成时间 / 输入指纹 / 每份输入的 `sha256` 与行数 / 章节清单 / 关键数字（highlights）/ `index.html` 的字节数与 `sha256` / 双跑一致结论。
+`_manifest.json` 冻结：报告版本 / 生成时间 / 输入指纹 / 每份输入的 `sha256` 与行数 / 章节清单 / 关键数字（highlights）/ `index.html` 与 `_snapshot.json` 的字节数和 `sha256` / 双跑一致结论。
+`_snapshot.json` 无时间戳，保存渲染所需的完整 `stats` 与 `sources`；`freshness.py` 用它把「已提交 HTML ↔ 快照 ↔ 当前 data/」三层对齐。
 
 ---
 
-## 4. 关键数字（当前批次，输入指纹 `47ccdef609438562`）
+## 4. 关键数字（当前批次，输入指纹 `49a06d04f15a8e57`）
 
 | 节 | 数字 |
 |---|---|
-| 真实轨 L1–L3 | 200 人 pilot · 9,521 事件 · 截断 7 人 · 迁移可判定 21 人（10.5%）· `calibration_status = uncalibrated` |
+| 真实轨 L1–L3 | 1,000 人 · 31,362 事件 · 截断 427 人 · 迁移可判定 89 人（8.9%）· `calibration_status = uncalibrated` |
 | S1（seed 7） | 召回净奖励 **+1.36** / 推荐 **−0.37**（负收益） |
 | S2（seed 11） | recall @k=20%：HGB 2.186 = oracle 上界的 **94.9%**（随机排序 0.947） |
 | S3（seed 13） | LinUCB 审计 ÷ oracle **80.4%**（冻结评测）；head20 −0.025 → tail20 +1.150 |
-| S4（seed 13） | 圈人 518 · 批次 200 人次 · 否决率 **2.5%** · 审计 ÷ oracle 78.8% |
+| S4（seed 13） | 圈人 401 · 批次 200 人次 · 否决率 **4.5%** · 审计 ÷ oracle 65.3% |
 
 ---
 
@@ -95,7 +102,7 @@ python -m report.tests                     # 测试（也可 pytest report/tests
 
 ## 6. 已知局限（诚实清单）
 
-1. **只读快照**：报告反映生成时刻的落盘产出；重跑 L1–L3 或 S1–S4 后需重新生成（指纹会变，跨批可比）。
+1. **只读快照**：报告反映生成时刻的落盘产出；重跑 L1–L3 或 S1–S4 后需重新生成（指纹会变，跨批可比）。`python -m report.freshness` 会在本地拦下「上游已重跑、报告未重建」的提交。
 2. **无交互**：静态 SVG 折线 / 柱图，不支持 hover / 缩放（换取零依赖与逐字节可复现）。
 3. **真实轨是可选章节**：公开仓不含真实数据，clone 后不配本地数据只能看到模拟轨 7 节。
 4. **数字按各模块口径原样展示**：各模块种子不同（S1 seed 7 / S2 seed 11 / S3–S4 seed 13），不做统一，也不重算。

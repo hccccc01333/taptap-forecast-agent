@@ -7,7 +7,7 @@
     model_*.py 只做计算、不从别处硬编码这些常量 —— 文档与实现不会漂移。
     改口径 = 改这里 + 升 `L3_VERSION` + 重跑。
 
-对应文档：L3_insights/README.md §3（三模型口径）/ §4（facts 契约）/ §6（落盘）。
+对应文档：insights/README.md §3（三模型口径）/ §4（facts 契约）/ §6（落盘）。
 """
 from __future__ import annotations
 
@@ -151,7 +151,7 @@ def load_features(in_dir):
 
     path = in_dir / "features.csv"
     if not path.exists():
-        raise FileNotFoundError(f"缺 L2 特征表：{path}（先跑 L2_features/extract_features.py）")
+        raise FileNotFoundError(f"缺 L2 特征表：{path}（先跑 user_features/extract_features.py）")
     return pd.read_csv(path)
 
 

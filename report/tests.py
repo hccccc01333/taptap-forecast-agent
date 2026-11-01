@@ -25,12 +25,14 @@ import shutil
 import tempfile
 from functools import lru_cache
 from pathlib import Path
+from unittest import SkipTest
 
 from . import REPORT_VERSION
 from .build_report import (
-    PROJECT_ROOT, SYNTH_INPUTS, MissingInputsError, collect, render,
+    PROJECT_ROOT, SNAPSHOT_NAME, SYNTH_INPUTS, MissingInputsError, collect, render,
     run_is_deterministic, run_report, sections_present, write_outputs,
 )
+from .freshness import check as check_committed
 
 
 @lru_cache(maxsize=1)
@@ -63,7 +65,10 @@ def test_write_byte_identical():
         m2 = write_outputs(b, Path(t2), {"checked": True, "identical": True})
         f1 = (Path(t1) / "index.html").read_bytes()
         f2 = (Path(t2) / "index.html").read_bytes()
+        s1 = (Path(t1) / SNAPSHOT_NAME).read_bytes()
+        s2 = (Path(t2) / SNAPSHOT_NAME).read_bytes()
         assert f1 == f2, "两次落盘的 HTML 不一致"
+        assert s1 == s2, "两次落盘的输入快照不一致"
         m1.pop("generated_at")
         m2.pop("generated_at")
         assert m1 == m2, "两次落盘的 manifest（除 generated_at）不一致"
@@ -189,7 +194,27 @@ def test_manifest_fields():
         data = index.read_bytes()
         assert info["bytes"] == len(data), "bytes 与文件不一致"
         assert info["sha256"] == hashlib.sha256(data).hexdigest()[:16], "sha256 与文件不一致"
+        snap_info = manifest["outputs"][SNAPSHOT_NAME]
+        snap = (out / SNAPSHOT_NAME).read_bytes()
+        assert snap_info["bytes"] == len(snap), "快照 bytes 与文件不一致"
+        assert snap_info["sha256"] == hashlib.sha256(snap).hexdigest()[:16], "快照 sha256 与文件不一致"
         assert manifest["determinism"] == {"checked": True, "identical": True}
+
+
+# ── 8. 已提交产物 vs 快照 / 当前输入 ─────────────────────────
+
+def test_committed_artifact_integrity():
+    """无需 data/：已提交 HTML / _snapshot.json / _manifest.json 必须闭合。"""
+    result = check_committed(fresh=False)
+    assert not result["issues"], "；".join(result["issues"])
+
+
+def test_committed_artifact_fresh():
+    """本地产出齐全时：当前 data/ 重算必须与已提交快照 / HTML 一致。"""
+    result = check_committed()
+    if not result["fresh_checked"]:
+        raise SkipTest("缺少完整 data/ 输入，跳过「已提交产物 vs 当前输入」新鲜度比对")
+    assert not result["issues"], "；".join(result["issues"])
 
 
 # ── 运行器 ──────────────────────────────────────────────────
@@ -197,14 +222,19 @@ def test_manifest_fields():
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
+    skipped = 0
     for fn in tests:
         try:
             fn()
             print(f"[ok]   {fn.__name__}")
+        except SkipTest as exc:
+            skipped += 1
+            print(f"[skip] {fn.__name__}: {exc}")
         except Exception as exc:  # noqa: BLE001 - 测试运行器需要收集所有失败
             failed += 1
             print(f"[FAIL] {fn.__name__}: {exc}")
-    print(f"[done] {len(tests) - failed}/{len(tests)} 通过")
+    print(f"[done] {len(tests) - failed - skipped}/{len(tests)} 通过"
+          f"（skip {skipped}）")
     return 1 if failed else 0
 
 

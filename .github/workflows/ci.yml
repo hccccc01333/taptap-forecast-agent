@@ -1,7 +1,9 @@
-# CI：push / PR 自动执行离线回归（三个套件均为代码内 fixture，不依赖 data/ 与网络）
+# CI：push / PR 自动执行离线回归（套件均为代码内 fixture，不依赖 data/ 与网络）
 #   ① harness.tests        组件契约（决策信封 / Registry Schema 校验 / 权限拦截 / 收工门）+ 洞察主链
 #   ② silence_risk.tests   M1 沉默预测面板 / 特征 / 协议完整性 / 确定性
 #   ③ agent_eval.regression Agent 评测 v2：7 场景 mock 回归（双跑逐值对拍 + 硬期望门槛 + 安全指标）
+#   ④ report.freshness     S5 报告产物完整性（公开仓无 data/ 时只做快照 ↔ HTML ↔ manifest 闭合；
+#                          本地/带数据 runner 会额外校验「已提交产物 vs 当前输入」新鲜度）
 name: ci
 
 on:
@@ -28,3 +30,5 @@ jobs:
         run: python -m silence_risk.tests
       - name: Agent 评测 v2（7 场景 mock 回归）
         run: python -m agent_eval.regression
+      - name: S5 报告产物完整性 / 新鲜度
+        run: python -m report.freshness

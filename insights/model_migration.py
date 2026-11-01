@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """L3 · M2 兴趣迁移（migration）。
 
-两个子模型（口径见 L3_insights/README.md §3.2）：
+两个子模型（口径见 insights/README.md §3.2）：
 
 （a）品类迁移 genre migration
     事件 → app_id → tags（借 `app_tag_lookup.json` 补品类）；
@@ -24,8 +24,8 @@
     data/processed/user_insights/_manifest.json    （补 migration 段）
 
 运行（在仓库根目录；前置：先跑 app_tag_lookup.py）：
-    python L3_insights/model_migration.py
-    python L3_insights/model_migration.py --limit 50
+    python insights/model_migration.py
+    python insights/model_migration.py --limit 50
 """
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ def main() -> int:
     l2_dir, out_dir = Path(args.l2_dir), Path(args.out_dir)
     lookup_path = out_dir / "app_tag_lookup.json"
     if not lookup_path.exists():
-        print(f"[stop] 缺 {lookup_path.name}（先跑 L3_insights/app_tag_lookup.py）", file=sys.stderr)
+        print(f"[stop] 缺 {lookup_path.name}（先跑 insights/app_tag_lookup.py）", file=sys.stderr)
         return 2
     timeline_path = l2_dir / "timeline.jsonl"
     if not timeline_path.exists():

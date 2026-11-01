@@ -11,11 +11,11 @@
     ├── feature_dict.csv      特征字典（从 feature_dict.py 自动导出）
     └── _manifest.json        版本 / 输入指纹 / 词表 / 截断与错误汇总
 
-口径与坑清单见 L2_features/README.md §3 / §6 / §10。
+口径与坑清单见 user_features/README.md §3 / §6 / §10。
 
 运行（在仓库根目录）：
-    python L2_features/extract_features.py
-    python L2_features/extract_features.py --limit 20          # 小样试跑
+    python user_features/extract_features.py
+    python user_features/extract_features.py --limit 20          # 小样试跑
 """
 from __future__ import annotations
 
