@@ -50,6 +50,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SEEDS = PROJECT_ROOT / "seeds" / "user_seeds.csv"  # 本地种子（不入库，可 --seeds-csv 改）
 DEFAULT_OUT = PROJECT_ROOT / "data" / "raw" / "user_profile"
 
+try:  # 同目录模块；直接运行脚本与 run_batch 都已把本目录放进 sys.path
+    from local_ids import DEFAULT_MAP, record as record_mapping
+except ImportError:  # pragma: no cover - 仅在非常规导入方式下触发
+    DEFAULT_MAP = PROJECT_ROOT / "data" / "private" / "uid_map.jsonl"
+    record_mapping = None
+
 # (名称, 路径, 固定参数, 每页条数)
 OFFSET_SURFACES = [
     ("feed_review", "/feed/v7/by-user", {"type": "review", "with_top_in_type": "true"}, 10),
@@ -163,8 +169,12 @@ class Client:
 
 def fetch_offset(
     client: Client, path: str, params: dict, limit: int, max_pages: int
-) -> tuple[list, str | None]:
-    """offset 翻页（from += limit，读到空页或没有 next_page 为止）。"""
+) -> tuple[list, str | None, bool]:
+    """offset 翻页（from += limit，读到空页或没有 next_page 为止）。
+
+    返回 (items, err, truncated)；truncated=True 表示翻到 max_pages 仍未到底，
+    该数据面的观察只能记 partial（覆盖不完整，纵向标签会转 unknown）。
+    """
     items: list = []
     err: str | None = None
     from_ = 0
@@ -173,18 +183,18 @@ def fetch_offset(
         page_params.update({"from": from_, "limit": limit})
         data, err = client.get(path, page_params)
         if data is None:
-            break
+            return items, err, False
         batch = data.get("list") or []
         items.extend(batch)
         if not batch or not data.get("next_page"):
-            break
+            return items, err, False
         from_ += limit
-    return items, err
+    return items, err, True
 
 
 def fetch_cursor(
     client: Client, path: str, params: dict, max_pages: int
-) -> tuple[list, str | None]:
+) -> tuple[list, str | None, bool]:
     """游标翻页：next_page 是相对路径，原样跟随其 query。"""
     items: list = []
     err: str | None = None
@@ -192,16 +202,16 @@ def fetch_cursor(
     for _ in range(max_pages):
         data, err = client.get(next_path, next_params)
         if data is None:
-            break
+            return items, err, False
         batch = data.get("list") or []
         items.extend(batch)
         nxt = data.get("next_page") or ""
         if not nxt or not batch:
-            break
+            return items, err, False
         parsed = urlparse(nxt)
         next_path = parsed.path.removeprefix("/webapiv2")
         next_params = dict(parse_qsl(parsed.query))
-    return items, err
+    return items, err, True
 
 
 def crawl_user(client: Client, uid: str, salt: str, max_pages: int) -> dict:
@@ -210,22 +220,47 @@ def crawl_user(client: Client, uid: str, salt: str, max_pages: int) -> dict:
         "fetched_at": datetime.now(TZ_CN).isoformat(timespec="seconds"),
         "surfaces": {},
         "errors": {},
+        "coverage": {},
     }
     detail, err = client.get("/user/v1/detail", {"Id": uid})
     record["surfaces"]["detail"] = detail or {}
+    record["coverage"]["detail"] = "error" if err else "ok"
     if err:
         record["errors"]["detail"] = err
     for name, path, params, limit in OFFSET_SURFACES:
-        items, err = fetch_offset(client, path, {"user_id": uid, **params}, limit, max_pages)
+        items, err, truncated = fetch_offset(
+            client, path, {"user_id": uid, **params}, limit, max_pages
+        )
         record["surfaces"][name] = items
+        record["coverage"][name] = "error" if err else ("partial" if truncated else "ok")
         if err:
             record["errors"][name] = err
     for name, path, params in CURSOR_SURFACES:
-        items, err = fetch_cursor(client, path, {"user_id": uid, **params}, max_pages)
+        items, err, truncated = fetch_cursor(client, path, {"user_id": uid, **params}, max_pages)
         record["surfaces"][name] = items
+        record["coverage"][name] = "error" if err else ("partial" if truncated else "ok")
         if err:
             record["errors"][name] = err
     return record
+
+
+def _write_snapshot(out_dir: Path, record: dict) -> Path:
+    """把本次抓取原样写成不可变快照（同一用户多份，供纵向系统按 observed_at 合并）。"""
+    uid_h = record["uid_hash"]
+    try:
+        ts = datetime.fromisoformat(record["fetched_at"])
+    except (KeyError, ValueError):
+        ts = datetime.now(TZ_CN)
+    stamp = ts.strftime("%Y%m%dT%H%M%S")
+    folder = out_dir / "snapshots" / uid_h
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{stamp}.json"
+    seq = 1
+    while path.exists():
+        path = folder / f"{stamp}-{seq}.json"
+        seq += 1
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    return path
 
 
 def process_user(
@@ -236,10 +271,13 @@ def process_user(
     out_dir: Path,
     index_path: Path,
     force: bool = False,
+    uid_map_path: Path | None = None,
 ) -> dict:
     """采集并落盘单个用户，返回小结（供本文件 main 与批次运行器复用）。
 
     已存在同名文件且未 force → 直接返回 skipped=True（断点续跑语义）。
+    每次实际抓取都会额外落一份 snapshots/<uid_hash>/<时间>.json（不覆盖），
+    并在索引里记录 snapshot / coverage；uid_map_path 非空时追加本地映射。
     """
     uid_h = hash_uid(uid, salt)
     target = out_dir / f"{uid_h}.json"
@@ -247,6 +285,7 @@ def process_user(
         return {"uid_hash": uid_h, "skipped": True, "counts": {}, "errors": {}}
     record = crawl_user(client, uid, salt, max_pages)
     target.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    snapshot = _write_snapshot(out_dir, record)
     counts = {k: len(v) for k, v in record["surfaces"].items() if isinstance(v, list)}
     with index_path.open("a", encoding="utf-8") as f:
         f.write(
@@ -254,21 +293,31 @@ def process_user(
                 {
                     "uid_hash": uid_h,
                     "file": target.name,
+                    "snapshot": f"snapshots/{uid_h}/{snapshot.name}",
                     "fetched_at": record["fetched_at"],
                     "counts": counts,
                     "has_detail": bool(record["surfaces"].get("detail")),
                     "errors": record["errors"],
+                    "coverage": record["coverage"],
                 },
                 ensure_ascii=False,
             )
             + "\n"
         )
+    if uid_map_path is not None and record_mapping is not None:
+        try:
+            record_mapping(uid, uid_h, salt, path=uid_map_path, purpose="collect")
+        except Exception as exc:  # noqa: BLE001 - 映射失败不阻断采集
+            print(f"[warn] 本地映射写入失败（{type(exc).__name__}）；请检查 {uid_map_path}",
+                  file=sys.stderr)
     return {
         "uid_hash": uid_h,
         "skipped": False,
         "fetched_at": record["fetched_at"],
+        "snapshot": f"snapshots/{uid_h}/{snapshot.name}",
         "counts": counts,
         "errors": record["errors"],
+        "coverage": record["coverage"],
     }
 
 
@@ -282,7 +331,10 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--max-pages", type=int, default=3, help="每个数据面最多翻几页")
     ap.add_argument("--env-file", default="", help="可选：从 .env 文件读取 TAPTAP_X_UA / TAPTAP_HASH_SALT")
     ap.add_argument("--salt", default="", help="加盐哈希盐（或环境变量 TAPTAP_HASH_SALT；延续历史数据须沿用原盐）")
-    ap.add_argument("--force", action="store_true", help="覆盖已存在的用户文件")
+    ap.add_argument("--force", action="store_true", help="覆盖已存在的用户文件（纵向刷新用）")
+    ap.add_argument("--uid-map", default=str(DEFAULT_MAP),
+                    help="本地重查询映射路径（默认 data/private/uid_map.jsonl，仅本地）")
+    ap.add_argument("--no-uid-map", action="store_true", help="不写本地映射（不建议用于纵向队列）")
     return ap.parse_args()
 
 
@@ -322,12 +374,14 @@ def main() -> int:
     client = Client(xua, args.sleep)
     index_path = out_dir / "_index.jsonl"
     fresh = 0
+    uid_map_path = None if args.no_uid_map else Path(args.uid_map)
 
     for idx, uid in enumerate(seeds, 1):
         uid_h = hash_uid(uid, salt)
         print(f"[{idx}/{len(seeds)}] 采集 {uid_h} ...")
         summary = process_user(
-            client, uid, salt, args.max_pages, out_dir, index_path, force=args.force
+            client, uid, salt, args.max_pages, out_dir, index_path,
+            force=args.force, uid_map_path=uid_map_path,
         )
         if summary["skipped"]:
             print(f"[{idx}/{len(seeds)}] 跳过（已采过） {uid_h}")

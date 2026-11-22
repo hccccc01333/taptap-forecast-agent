@@ -9,6 +9,8 @@ seeds/
 .env
 .env.*
 *.salt
+# 本地重查询映射（uid_hash ↔ user_id）：仅本地、权限受限，禁止入库
+data/private/
 
 # ---- Python ----
 __pycache__/
