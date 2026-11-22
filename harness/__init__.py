@@ -29,8 +29,13 @@ S4 接入层（把 S1–S3 的模拟环境资产接进决策循环；定位 = **
 洞察主链（② 模型驱动的动态决策：工具调用路径不写死，由模型按目标与观察选择；
 mock/llm 双模型路径；评测见 agent_eval）：
 
+    taskspec.py       任务契约：目标 → 交付物 / 必要证据 / 约束；
+                      可达性对账 + complete / partial / blocked（不虚报成功）
+    evidence.py       证据感知上下文：完整保存工具结果（来源 / 群体 / 数据时间 /
+                      版本），按相关度送摘要；支持 recall_evidence 回查；
+                      同工具结果冲突未解决时拒绝收工
     tools/            业务工具层：8 个工具 + InsightVerifier（目标交付物收工门）
-                      + 注册 builder（tools_v1）
+                      + 注册 builder（tools_v2）
     run_insight_agent.py  goal → 决策循环 → 报告/指标/清单落盘 + CLI（insightv1）
 
 运行演示（在仓库根目录执行）：

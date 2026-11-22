@@ -43,6 +43,7 @@ from .bandit_tools import INTERVENTION_TOOL, InterventionConsole
 from .critic import (
     DEFAULT_MIN_OBS, REQUIRED_FIELDS, CriticVerifier, InterventionCritic,
 )
+from .evidence import EvidenceStore
 from .loop import run
 from .model import LLMAdapter, ModelConfigError, MockModel
 from .planner import FINISH_TOOL, Planner
@@ -59,6 +60,7 @@ from .run_real_agent import (
     run_real_agent,
 )
 from .run_insight_agent import (
+    InsightAgentConfig,
     mock_args,
     run_insight_agent,
     run_is_deterministic as insight_run_is_deterministic,
@@ -752,6 +754,8 @@ def _stub_sandbox(policy: str) -> dict:
         "policy": policy, "mean_reward_audit": 0.31, "oracle_mean_audit": 0.52,
         "audit_regret": 0.21, "audit_vs_oracle_frac": 0.6,
         "audit_share_control": 0.3, "audit_share_rec": 0.4, "audit_share_recall": 0.3,
+        "training": {"protocol": "online_then_frozen_audit", "n_online": 560,
+                     "n_audit": 240, "frozen": True},
         "note": "stub 沙箱（测试口径）",
     }
 
@@ -934,11 +938,53 @@ def test_insight_verifier_assertions():
         "audit_share_rec": 0.5, "audit_share_recall": 0.5, "note": "n",
     })
     assert not ok, "审计臂占比不闭合应被拒（0.5×3）"
+    ok, note = v.check({"tool": "evaluate_strategy"}, {
+        "policy": "p", "mean_reward_audit": 0.3, "audit_regret": 0.1,
+        "audit_vs_oracle_frac": 0.6, "audit_share_control": 0.3,
+        "audit_share_rec": 0.3, "audit_share_recall": 0.4, "note": "n",
+    })
+    assert not ok and "training" in note, "缺训练元数据的评测应被拒（未经学习即审计）"
     ok, _ = v.check({"tool": "analyze_interest_migration"}, {
         "uid_hash": "u", "insufficient_data": True, "genre_shift_score": 0.4,
         "genre_from": None, "genre_to": None,
     })
     assert not ok, "数据不足却给出迁移强度应被拒（口径矛盾）"
+
+
+def test_sandbox_trains_before_frozen_audit():
+    """evaluate_strategy 必须先在线学习再冻结审计，且与 bandit 脚本同协议逐值一致。"""
+    from bandit.evaluate import audit_summary, run_audit
+    from bandit.run_bandit import run_all as bandit_run_all
+    from bandit.policies import make_policy
+    from bandit.protocol import build_world
+    from .tools.insight import SandboxConfig, make_sandbox_runner
+
+    kw = dict(n_users=400, days=8, window=7, seed=SEED_TEST, audit_frac=0.3)
+    obs = make_sandbox_runner(SandboxConfig(**kw))("linucb")
+    train = obs["training"]
+    assert train["protocol"] == "online_then_frozen_audit", train
+    assert train["frozen"] is True and train["n_online"] == obs["n_online"] > 0, train
+    assert train["n_audit"] == obs["n_audit"] > 0, train
+
+    # 验收：同一随机种子 + 同一训练/审计协议，工具与 bandit 脚本结果逐值一致
+    run = bandit_run_all(
+        n_users=400, days=8, window=7, seed=SEED_TEST, audit=0.3,
+        policies=("linucb",), use_fit=False,
+    )
+    row = run["frames"]["summary"].iloc[0].to_dict()
+    for key in ("mean_reward", "head20", "tail20", "cum_regret", "mean_reward_audit",
+                "audit_regret", "audit_vs_oracle_frac", "audit_share_control",
+                "audit_share_rec", "audit_share_recall"):
+        assert abs(float(obs[key]) - float(row[key])) < 1e-9, f"{key}: {obs[key]} vs {row[key]}"
+
+    # 反例：跳过在线学习直接冻结审计（修复前的错误口径）→ 结果必须不同
+    tables, _ = build_tables(400, 8, SEED_TEST, 7, None, use_fit=False)
+    built = build_world(tables, 0.3, SEED_TEST, "logsq")
+    cold = make_policy("linucb", context_dim=built["meta"]["context_width"],
+                       seed=SEED_TEST, oracle_arm=built["world"].oracle_arm)
+    cold_mean = audit_summary(run_audit(built["world"], built["audit"], cold))["mean_reward_audit"]
+    assert abs(cold_mean - float(obs["mean_reward_audit"])) > 1e-6, \
+        f"未训练审计与已训练审计相同（{cold_mean}）：学习阶段没有生效"
 
 
 def test_insight_agent_mock_run():
@@ -985,6 +1031,111 @@ def test_insight_fault_hook_recovery():
     assert "retry" in kinds, f"超时应记 retry：{kinds}"
     assert "predict_silence_risk" not in state.artifacts, "失败轮不应落产物"
     assert result["finished"], "单工具超时不应拖垮任务（改用其余工具收工）"
+
+
+def test_task_spec_goal_mapping():
+    """任务契约：不同业务目标 → 不同交付物 / 证据；未知目标落回默认口径。"""
+    from .taskspec import DEFAULT_REQUIRED_DELIVERABLES, build_task_spec
+
+    default = build_task_spec("分析哪些 TapTap 社区用户可能停止活跃，并给出合理的干预建议。")
+    assert default.kind == "default", default
+    assert default.deliverables == DEFAULT_REQUIRED_DELIVERABLES, default
+
+    diag = build_task_spec("为什么近期用户活跃下降？")
+    assert diag.kind == "activity_diagnosis" and "analyze_activity" in diag.deliverables, diag
+
+    strategy = build_task_spec("该推荐内容还是召回？")
+    assert strategy.kind == "strategy_choice", strategy
+    assert "evaluate_strategy" in strategy.deliverables, strategy
+
+    single = build_task_spec("某个用户为什么不活跃？")
+    assert single.kind == "single_user", single
+    assert "get_user_behavior" in single.deliverables, single
+    assert single.evidence and single.constraints, single
+
+
+def test_task_spec_partial_when_deliverable_unavailable():
+    """不可达交付物不降级成功口径：收工门只卡可达集，最终如实报 partial。"""
+    store, records, pred = _tool_fixture()
+    result = run_insight_agent(
+        store=store, records=records, predictor=pred, sandbox=_stub_sandbox,
+        granted_permissions={"facts:read", "intervention:plan"},   # report:generate 未授权
+    )
+    assert result["finished"], "可达交付物齐备时应允许收工"
+    assert result["required"] == ("get_risk_cohort", "plan_intervention"), result["required"]
+    goal = result["goal"]
+    assert goal["status"] == "partial", goal
+    assert goal["requested"] == ["get_risk_cohort", "plan_intervention",
+                                 "generate_insight_report"], goal
+    assert any(i["tool"] == "generate_insight_report" and i["reason"] == "not_authorized"
+               for i in goal["unavailable"]), goal
+    assert "generate_insight_report" not in result["state"].artifacts
+
+
+def test_task_spec_partial_when_tool_not_registered():
+    """工件缺失导致工具不注册：原始要求保留，状态记为 partial（不是 complete）。"""
+    store, records, _ = _tool_fixture()
+    result = run_insight_agent(
+        store=store, records=records, predictor=None, sandbox=_stub_sandbox,
+        config=InsightAgentConfig(goal="预测哪些用户未来可能沉默。"),
+    )
+    assert result["finished"]
+    assert "predict_silence_risk" not in result["registry"].names()
+    assert "predict_silence_risk" not in result["required"]
+    goal = result["goal"]
+    assert goal["status"] == "partial", goal
+    assert any(i["tool"] == "predict_silence_risk" and i["reason"] == "not_registered"
+               for i in goal["unavailable"]), goal
+
+
+def test_evidence_provenance_recall_and_full_numbers():
+    """证据完整保存：来源 / 群体 / 数据时间 / 版本齐全；回查拿到完整数值不截断。"""
+    from .taskspec import build_task_spec
+
+    store = EvidenceStore(versions={"harness": "h", "toolset": "t", "model": "m"})
+    store.record(step=1, tool="predict_silence_risk", observation={
+        "uid_hash": "u1", "applicable": True, "reason": None,
+        "score": 0.987654321, "n_pre": 12,
+    }, verified=True)
+    item = store.latest("predict_silence_risk")
+    assert item.provenance["scope"] == "u1", item
+    assert item.provenance["versions"]["toolset"] == "t", item
+    assert item.provenance["tool"] == "predict_silence_risk", item
+
+    recall = store.recall("predict_silence_risk")
+    assert recall["items"][0]["observation"]["score"] == 0.987654321, recall
+
+    spec = build_task_spec("预测哪些用户未来可能沉默。")
+    rendered = store.render(spec)
+    assert "0.987654321" in rendered, f"关键数值被截断：{rendered}"
+    assert "u1" in rendered and "m" in rendered, f"来源 / 版本未进上下文：{rendered}"
+    assert store.stats(spec)["n_conflicts"] == 0
+    assert store.recall("no_such_tool")["error"]
+
+
+def test_evidence_conflict_blocks_finish_until_resolved():
+    """同工具两次已验证结果不一致 → 收工被拒；重跑一致后放行。"""
+    values = iter([1, 2, 2])
+
+    class Scripted:
+        def __init__(self) -> None:
+            self.i = 0
+            self.plan = ["probe", "probe", FINISH_TOOL, "probe", FINISH_TOOL]
+
+        def chat(self, messages, **kwargs):
+            tool = self.plan[min(self.i, len(self.plan) - 1)]
+            self.i += 1
+            return json.dumps({"tool": tool, "args": {}, "reason": "r"})
+
+    reg = ToolRegistry()
+    reg.register("probe", lambda: {"value": next(values)}, "占位探针")
+    store = EvidenceStore(versions={"harness": "h"})
+    state = run("t", reg, planner=Planner(model=Scripted()), max_steps=6,
+                evidence=store)
+    kinds = [(h["kind"], h["verified"]) for h in state.history]
+    assert any(k == "finish" and not ok for k, ok in kinds), f"冲突时收工未被拒：{kinds}"
+    assert kinds[-1] == ("finish", True), f"冲突解决后仍未收工：{kinds}"
+    assert store.conflicts() == [], "重跑一致后冲突应视为已解决"
 
 
 # ── 运行器 ──────────────────────────────────────────────────

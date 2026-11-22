@@ -110,6 +110,8 @@ def _stub_sandbox(policy: str) -> dict:
         "audit_regret": 0.21, "audit_vs_oracle_frac": 0.6,
         "audit_share_control": 0.3, "audit_share_rec": 0.4, "audit_share_recall": 0.3,
         "n_audit": 240, "sandbox": {"n_users": 800, "seed": 13},
+        "training": {"protocol": "online_then_frozen_audit", "n_online": 560,
+                     "n_audit": 240, "frozen": True},
         "note": "评测桩沙箱（agent_eval）：形状与 audit_summary 一致，非真实因果",
     }
 

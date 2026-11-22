@@ -7,7 +7,8 @@
       · 什么时候调用工具：决策产出合法工具且预算 / 熔断放行；
       · 什么时候重新规划：模型在信封里给 plan（kind=replan），或工具持续失败
         时把错误写回观察，逼下一轮换路（kind=retry / verify_fail）；
-      · 什么时候停止：收工提名过 Verifier 确认；预算 / 熔断 / max_steps 是机械安全网。
+      · 什么时候停止：收工提名过 Verifier 确认；预算 / 熔断 / max_steps 是机械安全网，
+        证据冲突未解决时收工同样被拒（先回查 / 重验）。
 
     四类异常都不刚性中断，而是把错误写回"观察"让下一轮自愈：
       · 决策解析失败（信封带 error）→ kind=decision_error；
@@ -27,8 +28,9 @@ import time
 from collections import Counter
 from typing import Any
 
+from .evidence import EvidenceStore
 from .model import ModelAdapter, MockModel
-from .planner import FINISH_TOOL, Planner
+from .planner import FINISH_TOOL, RECALL_TOOL, Planner
 from .registry import ToolRegistry
 from .state import AgentState
 from .verifier import Verifier
@@ -47,16 +49,20 @@ def run(
     max_tool_calls: int | None = None,
     max_failures_per_tool: int = DEFAULT_MAX_FAILURES_PER_TOOL,
     tracer: Any = None,
+    evidence: EvidenceStore | None = None,
 ) -> AgentState:
     """主循环；组件都留了注入口：可替换、可 mock。context 为业务输入透传槽位。
 
     预算与终止：max_steps 步数上限（恒有）；max_tool_calls 工具调用总预算
     （None = 不设限，兼容既有链路）；max_failures_per_tool 单工具失败熔断。
+    evidence：证据存储（可选）；传入时每轮完整记录观察、支持 recall_evidence
+    回查，并在收工前拦截未解决的证据冲突。
     """
     state = AgentState(goal=goal, context=context)
     model = model or MockModel()
     planner = planner or Planner(model=model)
     verifier = verifier or Verifier()
+    evidence = evidence or EvidenceStore()
     finished = False
     tool_calls = 0
     failures: Counter[str] = Counter()
@@ -90,14 +96,30 @@ def run(
             trace("decision_error", note)
             continue
 
-        if tool == FINISH_TOOL:  # 收工提名 → Verifier 确认
+        if tool == FINISH_TOOL:  # 收工提名 → Verifier 确认（证据冲突未解决也拒绝）
             ok, note = verifier.check(decision, None)
+            if ok:
+                conflict = evidence.conflicts_note()
+                if conflict:
+                    ok = False
+                    note = "拒绝收工：" + conflict
             state.record(step=step, decision=decision, observation=None,
                          verified=ok, note=note, kind="finish")
             trace("finish", note, tool_name=None)
             if ok:
                 finished = True
                 break
+            continue
+
+        if tool == RECALL_TOOL:  # 主动回查历史结果（不计预算、不落 artifacts）
+            target = (decision.get("args") or {}).get("tool")
+            result = evidence.recall(target)
+            ok = "error" not in result
+            note = (f"证据回查：{target or '全部历史结果'}（共 {len(result.get('items', []))} 条）"
+                    if ok else f"证据回查失败：{result.get('error')}")
+            state.record(step=step, decision=decision, observation=result,
+                         verified=ok, note=note, kind="evidence")
+            trace("evidence", note, tool_name=None)
             continue
 
         # ── 执行前的两道闸：总预算 → 单工具熔断 ──
@@ -135,6 +157,8 @@ def run(
         state.record(step=step, decision=decision, observation=observation,
                      verified=ok, note=note, kind=kind)
         trace(kind, note)
+        evidence.record(step=step, tool=tool, observation=observation, verified=ok,
+                        args=decision.get("args"))
         if ok:
             state.artifacts[tool] = observation  # 校验通过才归档（键=工具名）
         # 校验不过关的处置：错误已写回观察，下一轮由模型换路（见 verifier.py）

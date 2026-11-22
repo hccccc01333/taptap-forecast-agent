@@ -63,9 +63,12 @@ class MockModel:
         text = "\n".join(str(m.get("content", "")) for m in messages)
         candidates = re.findall(r"^- (\S+?):", text, flags=re.M)  # 候选清单行
         used = set(re.findall(r"动作=(\S+)", text))  # 最近步骤里出现过的动作
+        # 内置动作（finish / recall_evidence）不参与业务工具轮转：
+        # 与 planner.py 的 FINISH_TOOL / RECALL_TOOL 对应（避免反向依赖故不 import）。
         choice = next(
-            (n for n in candidates if n != "finish" and n not in used),
-            "finish",  # 与 planner.py 的 FINISH_TOOL 常量对应（避免反向依赖故不 import）
+            (n for n in candidates
+             if n not in {"finish", "recall_evidence"} and n not in used),
+            "finish",
         )
         if choice == "finish":
             reason = "mock：候选清单里已没有未用过的工具，宣布收工"

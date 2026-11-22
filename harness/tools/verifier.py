@@ -10,10 +10,10 @@
     不过关 → 产物不落 artifacts（"坏的结论宁可没有"），错误写回观察，
     下一轮由模型改道（重试 / 换工具 / 修订计划）。
 
-    收工门（防"没做事就收工"）：**目标要求的交付物**（默认 = 人群 + 干预队列 +
-    报告，见 DEFAULT_REQUIRED_DELIVERABLES）全部通过校验，才允许 finish 提名
-    通过；required 为空时退化为"至少一个实质性产物"兜底。只完成风险预测而
-    没有干预建议，不允许收工。
+    收工门（防"没做事就收工"）：**目标要求的交付物**（由任务契约
+    harness/taskspec.py 推导，默认 = 人群 + 干预队列 + 报告）全部通过校验，
+    才允许 finish 提名通过；不可达的交付物不进 required（不卡死），但会在
+    收工说明里注明。required 为空时退化为"至少一个实质性产物"兜底。
 
     这是 Harness 安全约束的落点之一：越权由 registry 拦（kind=permission），
     坏产物由这里拦（kind=verify_fail），两者都会进轨迹供评测统计。
@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..planner import FINISH_TOOL
+from ..taskspec import DEFAULT_REQUIRED_DELIVERABLES
 from ..verifier import Verifier
 from .insight import SUBSTANTIVE_TOOLS
 
@@ -52,18 +53,20 @@ ACTIVITY_BANDS = frozenset({"dormant", "low", "mid", "high", "top"})
 SILENCE_REASONS = frozenset({"no_exact_events", "history_too_short", "no_recent_activity"})
 
 
-# 默认交付物（按默认目标"哪些用户可能停止活跃 + 干预建议"定义）：
-# 人群（哪些用户）+ 干预队列（建议）+ 报告（证据与口径）。调用方在权限收窄 /
-# 工具缺失时可折算"有效交付物集"后再传入（不可达的交付物不卡死收工）。
-DEFAULT_REQUIRED_DELIVERABLES = ("get_risk_cohort", "plan_intervention",
-                                 "generate_insight_report")
-
-
 class InsightVerifier(Verifier):
-    """业务工具链的校验器：结构契约 + 业务断言 + 目标交付物收工门。"""
+    """业务工具链的校验器：结构契约 + 业务断言 + 目标交付物收工门。
 
-    def __init__(self, required: tuple[str, ...] = DEFAULT_REQUIRED_DELIVERABLES) -> None:
+    required    本次运行**可达**的目标交付物（未注册 / 未授权的不在此列）；
+    unreachable 原始要求里不可达的交付物（仅用于收工说明，不卡收工）。
+    """
+
+    def __init__(
+        self,
+        required: tuple[str, ...] = DEFAULT_REQUIRED_DELIVERABLES,
+        unreachable: tuple[str, ...] = (),
+    ) -> None:
         self.required = tuple(required)
+        self.unreachable = tuple(unreachable)
         self.passed_tools: set[str] = set()
 
     def check(self, decision: dict[str, Any] | None, observation: Any) -> tuple[bool, str]:
@@ -75,7 +78,11 @@ class InsightVerifier(Verifier):
                     return False, ("拒绝收工：目标交付物尚未全部通过校验"
                                    f"（缺 {', '.join(missing)}；已完成 "
                                    f"{', '.join(sorted(self.passed_tools)) or '无'}）")
-                return True, f"收工确认：目标交付物全部通过校验（{', '.join(self.required)}）"
+                note = f"收工确认：可达交付物全部通过校验（{', '.join(self.required)}）"
+                if self.unreachable:
+                    note += (f"；原始要求中不可达：{', '.join(self.unreachable)}"
+                             "（任务状态将如实标记为 partial / blocked）")
+                return True, note
             done = self.passed_tools & set(SUBSTANTIVE_TOOLS)
             if done:
                 return True, f"收工确认：已有实质性产物通过校验（{', '.join(sorted(done))}）"
@@ -230,6 +237,14 @@ def _check_eval(obs: dict) -> tuple[bool, str]:
         return False, f"audit_vs_oracle_frac 越界 [0,1]：{frac!r}"
     if not isinstance(obs.get("note"), str) or not obs["note"]:
         return False, "评测结论必须带 note（口径披露）"
+    # 审计必须是"学过再冻结"：缺训练元数据意味着策略可能未经学习就被评测
+    train = obs.get("training")
+    if not isinstance(train, dict):
+        return False, "缺 training 元数据：无法证明审计前已完成在线学习"
+    if train.get("protocol") != "online_then_frozen_audit" or train.get("frozen") is not True:
+        return False, f"训练协议/冻结状态非法：{train!r}"
+    if not isinstance(train.get("n_online"), int) or train["n_online"] < 1:
+        return False, f"training.n_online 非法（应 ≥1）：{train.get('n_online')!r}"
     return True, ""
 
 

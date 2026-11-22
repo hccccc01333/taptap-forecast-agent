@@ -30,6 +30,8 @@ from .state import AgentState
 
 FINISH_TOOL = "finish"  # 内置收工候选：由 Planner 注入，不进业务注册表
 FINISH_DESCRIPTION = "宣布任务完成并结束本次运行"
+RECALL_TOOL = "recall_evidence"  # 内置回查候选：重新读取历史工具结果（不进业务注册表）
+RECALL_DESCRIPTION = "重新读取历史工具结果（完整观察 + 来源 / 数据时间 / 版本；参数 tool 可选）"
 RECENT_STEPS = 5  # 上下文回收的近期步数（3~5，可按需调整）
 CONTEXT_CHAR_BUDGET = 2400  # 近步区块的字符预算（防长轨迹撑爆上下文）
 
@@ -40,14 +42,20 @@ class Planner:
         model: ModelAdapter | None = None,
         recent_steps: int = RECENT_STEPS,
         char_budget: int = CONTEXT_CHAR_BUDGET,
+        task_spec: Any = None,
+        evidence: Any = None,
     ) -> None:
         self.model = model or MockModel()
         self.recent_steps = recent_steps
         self.char_budget = char_budget
+        self.task_spec = task_spec  # 任务契约（可选；只影响上下文，不改变候选收窄）
+        self.evidence = evidence    # 证据存储（可选；有历史时才注入回查候选）
 
     def decide(self, state: AgentState, tools: ToolRegistry) -> dict[str, Any]:
         """产出一轮决策；返回结构恒为信封，失败时带 error 字段。"""
         candidates = tools.available(state) + [FINISH_TOOL]  # 1) 规则收窄
+        if self.evidence is not None and self.evidence.has_items():
+            candidates.insert(-1, RECALL_TOOL)  # 有历史结果时才允许主动回查
         messages = self._build_messages(state, tools, candidates)  # 2) 上下文构造
         try:
             text = self.model.chat(messages)  # 3) 模型选择（异常转错误信封，自愈重走）
@@ -68,9 +76,11 @@ class Planner:
         tools: ToolRegistry,
         candidates: list[str],
     ) -> list[dict]:
-        """上下文标准档：goal + 当前计划 + 产物摘要 + 候选工具清单 + 近 K 步"动作→观察"。"""
-        registry_names = [n for n in candidates if n != FINISH_TOOL]
+        """上下文标准档：goal + 契约 + 计划 + 产物摘要 + 证据摘要 + 候选清单 + 近 K 步。"""
+        registry_names = [n for n in candidates if n not in (FINISH_TOOL, RECALL_TOOL)]
         tool_lines = tools.describe(registry_names)
+        if RECALL_TOOL in candidates:
+            tool_lines += f"\n- {RECALL_TOOL}: {RECALL_DESCRIPTION}"
         tool_lines += f"\n- {FINISH_TOOL}: {FINISH_DESCRIPTION}"
         system = (
             "你是一个任务规划器。根据目标、已有产物与候选工具，决定下一步动作。"
@@ -79,12 +89,20 @@ class Planner:
             '"plan": ["可选：修订后的计划步骤"]}。'
             f'"tool" 必须从候选工具清单中选择；选择 "{FINISH_TOOL}" 表示宣布任务完成。'
             "如果最近步骤里有报错或工具失败，应换一条路：改参数重试、换工具或修订计划（给出 plan）。"
+            "如果证据摘要标注了冲突，先用回查核对或换工具重新验证，不要直接任选一个结论。"
         )
         plan_line = f"当前计划：{_brief(state.plan, 240)}\n" if state.plan else ""
+        contract_line = _contract_lines(self.task_spec)
+        evidence_line = ""
+        if self.evidence is not None and self.evidence.has_items():
+            evidence_line = ("证据摘要（完整结果可回查；数值不截断）：\n"
+                             f"{self.evidence.render(self.task_spec)}\n")
         user = (
             f"目标：{state.goal}\n"
+            f"{contract_line}"
             f"{plan_line}"
             f"已有产物：{_brief(state.artifacts)}\n"
+            f"{evidence_line}"
             f"候选工具：\n{tool_lines}\n"
             f"最近步骤：\n{_recent_lines(state, self.recent_steps, self.char_budget)}\n"
             "请输出下一步的 JSON 决策。"
@@ -101,6 +119,26 @@ def _brief(value: Any, limit: int = 200) -> str:
         return "（暂无）"
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _contract_lines(task_spec: Any) -> str:
+    """把任务契约压成上下文里的几行（验收口径：交付物 / 必要证据 / 约束）。
+
+    行首用 "·" 而非 "-"，避免被 MockModel 的候选清单正则误读成工具。
+    """
+    if task_spec is None:
+        return ""
+    deliverables = tuple(getattr(task_spec, "deliverables", ()) or ())
+    if not deliverables:
+        return ""
+    evidence = tuple(getattr(task_spec, "evidence", ()) or ())
+    constraints = tuple(getattr(task_spec, "constraints", ()) or ())
+    lines = ["任务契约（验收口径）：", f"· 交付物：{'、'.join(deliverables)}"]
+    if evidence:
+        lines.append(f"· 必要证据：{'；'.join(evidence)}")
+    if constraints:
+        lines.append(f"· 约束：{'；'.join(constraints)}")
+    return "\n".join(lines) + "\n"
 
 
 def _recent_lines(state: AgentState, k: int, char_budget: int) -> str:

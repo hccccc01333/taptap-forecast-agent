@@ -38,11 +38,12 @@ from pathlib import Path
 from typing import Any
 
 from . import HARNESS_VERSION
+from .evidence import EvidenceStore
 from .loop import run
 from .model import LLMAdapter, MockModel, ModelConfigError
 from .planner import FINISH_TOOL, Planner
+from .taskspec import assess_goal, build_task_spec, resolve_deliverables
 from .tools import (
-    DEFAULT_REQUIRED_DELIVERABLES,
     TOOLSET_VERSION,
     InsightToolkit,
     InsightVerifier,
@@ -73,13 +74,15 @@ class InsightAgentConfig:
     plan_count: int = 20
     mock_criteria_min_score: float = 60.0
     sandbox: SandboxConfig = field(default_factory=SandboxConfig)
-    # 目标要求的交付物（收工门）：默认 = 人群 + 干预 + 报告；空元组退化为"至少
-    # 一个实质性产物"。权限收窄 / 工具缺失时在 run_insight_agent 内折算有效集。
-    required_deliverables: tuple[str, ...] = DEFAULT_REQUIRED_DELIVERABLES
+    # 目标要求的交付物：None = 由任务契约（harness/taskspec.py）按目标推导；
+    # 显式传入 = 覆盖契约（调用方手工指定验收口径）。收工门只卡"可达集"
+    # （未注册 / 未授权的不卡死收工），差异在运行结束时如实记为 partial / blocked。
+    required_deliverables: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         self.cohort_stages = tuple(self.cohort_stages)
-        self.required_deliverables = tuple(self.required_deliverables)
+        if self.required_deliverables is not None:
+            self.required_deliverables = tuple(self.required_deliverables)
         if not self.goal.strip():
             raise ValueError("goal 不能为空")
         if self.max_steps < 3:
@@ -127,11 +130,15 @@ def run_insight_agent(
 ) -> dict:
     """跑一遍洞察主链；model 缺省 = MockModel（带参数底稿，离线可跑）。
 
-    收工门按"有效交付物集"把关：有效集 = config.required_deliverables ∩
-    已注册 ∩ 已授权（权限收窄 / 工件缺失时，不可达的交付物不卡死收工）。
+    任务契约（TaskSpec）把目标翻成交付物要求；收工门只卡"可达交付物集"
+    （原始要求 ∩ 已注册 ∩ 已授权），不可达的不卡死收工；运行结束后按**原始
+    要求**对账，如实给出 complete / partial / blocked（不虚报成功）。
     每次运行使用独立 Tracer（双跑验证不共用）——单跑指标即本运行指标。
     """
     config = config or InsightAgentConfig()
+    spec = build_task_spec(config.goal)
+    if config.required_deliverables is not None:
+        spec = spec.with_deliverables(config.required_deliverables)
     toolkit = InsightToolkit(
         store, records, predictor,
         sandbox=sandbox, sandbox_config=config.sandbox,
@@ -142,35 +149,35 @@ def run_insight_agent(
     )
     if model is None:
         model = MockModel(args_by_tool=mock_args(store, config))
-    granted = None if granted_permissions is None else {str(p) for p in granted_permissions}
-    registered = set(registry.names())
-    effective: list[str] = []
-    for name in config.required_deliverables:
-        if name not in registered:
-            continue
-        perm = registry.permission_of(name)
-        if granted is None or perm is None or perm in granted:
-            effective.append(name)
-    required = tuple(effective)
+    resolution = resolve_deliverables(spec, registry, granted_permissions)
+    required = resolution.available  # 收工门：只卡可达集（不可达的不卡死）
+    evidence = EvidenceStore(versions={
+        "harness": HARNESS_VERSION, "toolset": TOOLSET_VERSION,
+        "model": getattr(model, "name", "unknown"),
+    })
     tracer = tracer if tracer is not None else Tracer()  # 双跑不共用：每次运行独立追踪
     state = run(
         config.goal, registry,
-        planner=Planner(model=model, recent_steps=config.max_steps),
-        verifier=InsightVerifier(required=required),
+        planner=Planner(model=model, recent_steps=config.max_steps, task_spec=spec,
+                        evidence=evidence),
+        verifier=InsightVerifier(required=required, unreachable=resolution.unavailable_tools),
         model=model,
         max_steps=config.max_steps,
         context=store,
         max_tool_calls=config.max_tool_calls,
         max_failures_per_tool=config.max_failures_per_tool,
         tracer=tracer,
+        evidence=evidence,
     )
     finished = any(
         (h.get("decision") or {}).get("tool") == FINISH_TOOL and h.get("verified")
         for h in state.history
     )
+    goal = assess_goal(spec, resolution, state.artifacts)
     return {"state": state, "toolkit": toolkit, "registry": registry,
             "config": config, "model": model, "finished": finished,
-            "tracer": tracer, "required": required}
+            "tracer": tracer, "required": required, "task_spec": spec,
+            "resolution": resolution, "goal": goal, "evidence": evidence}
 
 
 def run_is_deterministic(first: dict, second: dict) -> bool:
@@ -301,19 +308,25 @@ def main() -> int:
 
     model_stats = result["model"].stats() if hasattr(result["model"], "stats") else {}
     usage = result["tracer"].summary()  # 单跑指标（双跑仅在上方校验一致性，不并入）
-    missing = [t for t in result["required"] if t not in state.artifacts]
+    goal = result["goal"]
+    available_missing = [t for t in result["required"] if t not in state.artifacts]
     metrics = {
         "insight_chain_version": INSIGHT_CHAIN_VERSION,
         "goal": config.goal,
         "model": args.model,
         "finished": result["finished"],
-        "goal_completed": not missing,
-        "required_deliverables": list(result["required"]),
+        "goal_status": goal["status"],
+        "goal_completed": goal["status"] == "complete",
+        "task_kind": result["task_spec"].kind,
+        "required_deliverables": goal["requested"],
+        "available_deliverables": list(result["required"]),
+        "unavailable_deliverables": goal["unavailable"],
         "steps": len(state.history),
         "tool_sequence": _tool_sequence(state),
         "tools_called": usage["tools_called"],
         "artifacts": sorted(state.artifacts),
         "blocks": usage["by_kind"],
+        "evidence": result["evidence"].stats(result["task_spec"]),
         "elapsed_s": usage["total_elapsed_s"],
         "model_stats": model_stats,
         "intervention_rows": len(rows),
@@ -337,6 +350,8 @@ def main() -> int:
         "generated_at": _now(),
         "mode": f"insight_{args.model}",
         "config": {**asdict(config), "sandbox": config.sandbox.snapshot()},
+        "task_spec": result["task_spec"].snapshot(),
+        "goal_status": goal["status"],
         "inputs": {
             "facts": {"path": _rel(inputs["facts_path"]), "sha16": _sha16(inputs["facts_path"]),
                       "rows": len(inputs["store"])},
@@ -357,18 +372,23 @@ def main() -> int:
 
     # ── 终端报告 ──
     print(f"[info] 目标：{config.goal}")
+    print(f"[info] 任务契约：{result['task_spec'].kind}｜要求交付物 "
+          f"{', '.join(metrics['required_deliverables'])}")
     print(f"[info] 输入：facts {len(inputs['store'])} 行（{_rel(inputs['facts_path'])}）｜"
           f"时间线 {len(inputs['records'])} 事件｜沉默工件 "
           f"{'已加载' if inputs['predictor'] is not None else '未加载（预测工具不注册）'}")
     print(f"[info] 模型：{args.model}｜步骤 {metrics['steps']}｜"
           f"工具序列：{' → '.join(metrics['tool_sequence'])}")
     if result["finished"]:
-        print(f"[ok] 任务完成（收工经 Verifier 确认）；产物：{', '.join(metrics['artifacts']) or '无'}")
+        print(f"[ok] 收工经 Verifier 确认；产物：{', '.join(metrics['artifacts']) or '无'}")
     else:
         print(f"[warn] 未在 {config.max_steps} 步内确认收工；产物：{', '.join(metrics['artifacts']) or '无'}")
-    if missing:
-        print(f"[warn] 目标交付物未齐：缺 {', '.join(missing)}（"
-              f"要求 {'、'.join(result['required']) or '（无）'}）")
+    level = "[ok]" if goal["status"] == "complete" else "[warn]"
+    print(f"{level} 目标状态：{goal['status']}（{goal['note']}）")
+    if available_missing:
+        print(f"[warn] 可达交付物未齐：缺 {', '.join(available_missing)}")
+    for item in goal["unavailable"]:
+        print(f"[warn] 不可达交付物：{item['tool']}（{item['reason']}：{item['detail']}）")
     cohort = state.artifacts.get("get_risk_cohort")
     if cohort:
         print(f"       人群：{cohort['cohort_id']}｜{cohort['size']} 人"

@@ -16,7 +16,7 @@ from typing import Any
 # 与 loop.py 的 kind 口径一致
 KINDS = (
     "tool_call", "retry", "replan", "finish",
-    "decision_error", "blocked", "verify_fail", "max_steps",
+    "decision_error", "blocked", "verify_fail", "max_steps", "evidence",
 )
 
 _EVENT_KEYS = ("step", "kind", "tool", "elapsed_s", "usage", "note")

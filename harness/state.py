@@ -33,7 +33,8 @@ class AgentState:
 # ── 定案记录（真实主链 realv0 起生效；v2 起补 kind / plan）──
 # 1. history 一条记录 = "决策 → 行动 → 观察 → 校验"四元组：
 #    step / decision / observation / verified / note / kind。
-#    kind ∈ {tool_call, retry, replan, finish, decision_error, blocked, verify_fail}
+#    kind ∈ {tool_call, retry, replan, finish, decision_error, blocked, verify_fail,
+#            evidence, max_steps}
 #    只标注确定性字段（不含耗时 / token——那些进 tracing，不进轨迹）。
 # 2. artifacts 的键 = 工具名（与各链契约 REQUIRED_FIELDS 的工具名一致）；
 #    写入时机 = 该轮校验通过后由 loop 统一写入（失败不写，收工不写）。

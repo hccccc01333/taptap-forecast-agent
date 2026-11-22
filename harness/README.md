@@ -141,12 +141,16 @@ CLI：`--users --days --window --seed --audit --policy --basis --batch --critic-
 | `predict_silence_risk` | `model:predict` | 离线工件推理；不适用显式给原因（工件缺失则不注册） |
 | `get_risk_cohort` | `facts:read` | 按档位 + 风险分圈人（产出确定性 cohort_id）；空结果显式报错 |
 | `plan_intervention` | `intervention:plan` | 启发式分档队列（复用 `risk_band_heuristic_v0`；非因果收益估计） |
-| `evaluate_strategy` | `sandbox:evaluate` | 离线合成沙箱审计评测（oracle 显式拒绝作为可部署策略） |
+| `evaluate_strategy` | `sandbox:evaluate` | 离线合成沙箱：**在线池学习 → 冻结 → 审计池只选不学**（与 `bandit/run_bandit.py` 同协议；返回 online/audit 两层汇总 + `training` 元数据；oracle 不可部署） |
 | `generate_insight_report` | `report:generate` | 汇总事实生成报告（证据字段 + 建议 + 口径 caveats） |
 
 **决策循环（`insightv1`）**：目标 → 候选收窄（前置条件 + 权限）→ 模型决策（信封 `{"tool","args","reason","plan"}`）→ 执行（Schema 校验）→ `InsightVerifier` 业务断言 → 观察写回 → 下一轮。两条模型路径：`--model mock`（离线桩，同参双跑逐值对拍）与 `--model llm`（DeepSeek / OpenAI 兼容，`LLM_API_KEY`，超时退避重试 + 用量统计）。
 
-**收工门 = 目标交付物**（`InsightVerifier`）：默认要求 人群（`get_risk_cohort`）+ 干预队列（`plan_intervention`）+ 报告（`generate_insight_report`）全部通过校验才放行 `finish`——只完成风险预测不算完成任务；不锁死调用顺序（交付物对账）。权限收窄 / 工件缺失时折算"有效交付物集"（要求 ∩ 已注册 ∩ 已授权），不可达的交付物不卡死收工。每次运行使用独立 `Tracer`：单跑指标与双跑一致性校验分开存储，互不累计。
+**任务契约（`taskspec.py`）**：目标先被翻成结构化要求——交付物 / 必要证据 / 约束（关键词规则：单用户画像 / 策略选择 / 活跃诊断 / 沉默预测 / 默认干预）。不同业务目标对应不同交付物；契约随目标回显进 Planner 上下文，验收时对账。
+
+**证据感知上下文（`evidence.py`）**：工具结果完整保存在 `EvidenceStore`（含来源工具、群体、数据时间、harness / toolset / 模型版本）；每轮只把与契约相关的证据摘要送进模型上下文——数值不截断、长列表限项，按字预算丢整条而不是丢关键字段。模型可用内置动作 `recall_evidence` 回查任一历史结果（完整观察 + 元数据，不计业务工具预算）。同工具同群体的最近两次已验证结果核心字段不一致时标记冲突，收工前必须重新核对；`insight_metrics.json` 的 `evidence` 区块记录 `full_chars / context_chars / compression / n_conflicts`，便于做"同 Token 预算下的成功率"对照实验。
+
+**收工门 = 目标交付物**（`InsightVerifier`）：默认要求 人群（`get_risk_cohort`）+ 干预队列（`plan_intervention`）+ 报告（`generate_insight_report`）全部通过校验才放行 `finish`——只完成风险预测不算完成任务；不锁死调用顺序（交付物对账）。权限收窄 / 工件缺失时，收工门只卡"可达交付物集"（原始要求 ∩ 已注册 ∩ 已授权），避免不可达项把 Agent 卡到预算耗尽；但**原始要求不降级**——不可达的交付物带原因（`not_registered` / `not_authorized`）单独记录，运行结束按原始要求对账，指标如实给出 `goal_status = complete / partial / blocked`。每次运行使用独立 `Tracer`：单跑指标与双跑一致性校验分开存储，互不累计。
 
 **沉默预测工件默认配置**：`logreg / trunk` = 时间外推验收通过者（`silence_metrics.json`：1,000 人 ΔAUC +0.046，95%CI [+0.022, +0.069]；hgb ΔAUC +0.022，CI [−0.010, +0.052]、trunk_types 未过验收）；非验收配置在 CLI 会打警告，替换默认前必须先过 `run_silence` 时间外推验收。
 

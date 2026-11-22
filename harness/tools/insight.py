@@ -10,7 +10,7 @@
         predict_silence_risk       未来 30 天沉默风险打分（离线工件推理）
         get_risk_cohort            按档位 + 风险分圈人（产出 cohort_id）
         plan_intervention          启发式分档生成触达队列（非因果估计）
-        evaluate_strategy          离线沙箱评测策略（审计池冻结得分）
+        evaluate_strategy          离线沙箱评测策略（在线学习 → 冻结后审计池得分）
         generate_insight_report    汇总事实生成洞察报告（含证据与建议）
 
     每个工具都带三个刻意的工程约束：
@@ -43,7 +43,7 @@ from ..facts import DEFAULT_FACTS_PATH, FactsStore, get_path, load_facts
 from ..registry import ToolRegistry
 from ..run_real_agent import DEFAULT_STAGES, PLAN_POLICY, InterventionPlanner, RealAgentConfig
 
-TOOLSET_VERSION = "tools_v1"
+TOOLSET_VERSION = "tools_v2"  # v2：evaluate_strategy 改为「先在线学习 → 再冻结审计」
 
 # 8 个工具规范名（与 verifier.py 契约、agent_eval 场景共用）
 TOOL_NAMES = (
@@ -123,15 +123,20 @@ class SandboxConfig:
 
 
 def make_sandbox_runner(cfg: SandboxConfig | None = None) -> Callable[[str], dict]:
-    """造"真沙箱"运行器：合成人口 → 部分反馈世界 → 审计池冻结评测 → 汇总。
+    """造"真沙箱"运行器：合成人口 → 在线学习 → 冻结 → 审计池评测 → 汇总。
 
-    评测口径 = 策略带着在线后验上场、审计池"只选不学"（run_audit）；
+    评测口径（与 bandit/run_bandit.py 完全一致）：
+      1) 在线池：策略边决策边学习（select → observe → update）；
+      2) 冻结：拿到在线后验后不再 update，审计池只选不学（run_audit 的 greedy）；
+      3) 审计池用户从未参与任何学习，得分对比 oracle 上界。
+    缺了第 1 步，LinUCB / Thompson 的后验仍是先验，冻结评测等于评"没学过的策略"。
     oracle 是评测上界（读真值矩阵），显式拒绝作为可部署策略。
     """
     cfg = cfg or SandboxConfig()
 
     def runner(policy: str) -> dict:
-        from bandit.evaluate import audit_summary, run_audit
+        from bandit import BANDIT_VERSION
+        from bandit.evaluate import audit_summary, online_summary, run_audit, run_online
         from bandit.policies import POLICIES, make_policy
         from bandit.protocol import build_world
         from simulator.run_sim import build_tables
@@ -145,17 +150,30 @@ def make_sandbox_runner(cfg: SandboxConfig | None = None) -> Callable[[str], dic
         world = built["world"]
         pol = make_policy(policy, context_dim=built["meta"]["context_width"],
                           seed=cfg.seed, oracle_arm=world.oracle_arm)
-        log = run_audit(world, built["audit"], pol)
-        summary = audit_summary(log)
+        online_log = run_online(world, built["online"], pol)   # ① 在线学习
+        frozen_log = run_audit(world, built["audit"], pol)     # ② 冻结后审计
+        merged = {**online_summary(online_log), **audit_summary(frozen_log)}
         clean = {
             k: (None if isinstance(v, float) and math.isnan(v) else v)
-            for k, v in summary.items()
+            for k, v in merged.items()
         }
         return {
             "policy": policy, **clean,
-            "n_audit": int(len(log)),
+            "n_online": int(len(online_log)),
+            "n_audit": int(len(frozen_log)),
+            "training": {
+                "protocol": "online_then_frozen_audit",
+                "n_online": int(len(online_log)),
+                "n_audit": int(len(frozen_log)),
+                "audit_frac": float(cfg.audit_frac),
+                "seed": int(cfg.seed),
+                "basis": cfg.basis,
+                "bandit_version": BANDIT_VERSION,
+                "frozen": True,
+            },
             "sandbox": cfg.snapshot(),
-            "note": "离线合成沙箱（S1–S4）：审计池冻结得分，非真实因果；oracle 对照仅供评测",
+            "note": ("离线合成沙箱（S1–S4）：在线池学习 → 冻结后审计池只选不学；"
+                     "非真实因果；oracle 对照仅供评测"),
         }
 
     return runner
@@ -435,7 +453,10 @@ class InsightToolkit:
         return self.advisor.plan_available()
 
     def evaluate_strategy(self, policy: str = "linucb") -> dict:
-        """在离线合成沙箱评测某 bandit 策略（审计池冻结得分；非真实因果）。"""
+        """在离线合成沙箱评测某 bandit 策略（先在线学习，再冻结审计；非真实因果）。
+
+        返回值含 online / audit 两层汇总 + training 元数据（学习步数 / 冻结状态）。
+        """
         if not isinstance(policy, str) or not policy.strip():
             raise ValueError("policy 需为非空字符串（如 linucb / thompson / random）")
         summary = dict(self.sandbox(policy))
@@ -613,7 +634,7 @@ def build_insight_registry(
         _SCHEMA_PLAN, "intervention:plan",
         when=lambda state: toolkit.plan_available())
     add("evaluate_strategy", toolkit.evaluate_strategy,
-        "在离线合成沙箱评测某策略的审计得分（非真实因果；oracle 不可用）",
+        "在离线合成沙箱评测某策略（在线池学习 → 冻结后审计池打分；非真实因果；oracle 不可用）",
         _SCHEMA_EVAL, "sandbox:evaluate")
     add("generate_insight_report", toolkit.generate_insight_report,
         "汇总事实生成洞察报告（含证据字段与建议；scope=community/cohort）",
