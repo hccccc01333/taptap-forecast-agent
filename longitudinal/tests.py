@@ -9,6 +9,7 @@
     6. 指标端点：AUC=1 / 常数 0.5 / Brier / P@K / Lift
     7. 调度：pending / due / overdue
     8. 端到端回放：snapshot → ingest → outcomes → evaluate，且双跑一致
+     9. 覆盖口径 v2：仅行为面判完整性，关注/粉丝面 partial 不拖累；审计字段落盘
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from .cohort import freeze_cohort, load_cohort
 from .common import DAY, fingerprint, to_iso, write_jsonl
 from .evaluate import evaluate_longitudinal
 from .outcomes import build_outcomes
-from .raw_snapshots import snapshot_from_raw
+from .raw_snapshots import ACTIVITY_SURFACES, _snapshot_status_activity, snapshot_from_raw
 from .scheduler import build_schedule, due_windows
 from .snapshots import (
     ingest_snapshots, make_coverage_record, snapshot_from_timeline, write_snapshot,
@@ -303,6 +304,67 @@ def test_raw_snapshots_merge_dedupe_and_coverage():
         status = {r["uid_hash"]: r["status"] for r in rows}
         assert status["h_a"] == "labeled", status
         assert status["h_b"] == "unknown", status  # 覆盖不完整 ≠ 沉默
+
+
+def test_activity_only_coverage_rule():
+    """v2 覆盖口径：只看有时间戳的行为面；关注/粉丝/资料面 partial 不算覆盖不足。"""
+    assert set(ACTIVITY_SURFACES) == {"feed_review", "feed_moment", "wishlist", "badge"}
+
+    cov_ok = {
+        "feed_review": "ok", "feed_moment": "ok", "wishlist": "ok", "badge": "ok",
+        "following_app": "partial", "following_user": "partial", "fans": "error",
+        "detail": "ok", "favorite_app": "partial",
+    }
+    assert _snapshot_status_activity(cov_ok) == "ok"
+
+    cov_partial = dict(cov_ok, feed_moment="partial")
+    assert _snapshot_status_activity(cov_partial) == "incomplete"
+    cov_error = dict(cov_ok, badge="error")
+    assert _snapshot_status_activity(cov_error) == "error"
+    assert _snapshot_status_activity({}) == "error"
+    assert _snapshot_status_activity({"detail": "ok", "fans": "ok"}) == "error"
+
+    import json as _json
+    import tempfile as _tf
+    from .common import to_iso as _to_iso
+    with _tf.TemporaryDirectory() as td:
+        raw = Path(td) / "raw"
+        folder = raw / "snapshots" / "h_a"
+        folder.mkdir(parents=True)
+        rec = {
+            "uid_hash": "h_a", "fetched_at": _to_iso(BASE + 20 * DAY),
+            "surfaces": {"detail": {"id": "h_a"}, "feed_moment": [
+                {"moment": {"id_str": "m1", "publish_time": BASE + DAY}}]},
+            "errors": {},
+            "coverage": {
+                "detail": "ok", "feed_review": "ok", "feed_moment": "ok",
+                "wishlist": "ok", "badge": "ok",
+                "following_app": "partial", "following_user": "ok",
+            },
+        }
+        (folder / f"{BASE + 20 * DAY}.json").write_text(
+            _json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        cohort = _cohort(horizon=7)
+        snap_root = Path(td) / "snapshots"
+        snapshot_from_raw(raw, cohort, horizon_days=7, out_dir=snap_root,
+                          snapshot_id="raw_h7", now_ts=BASE + 20 * DAY)
+        cov_rows = [_json.loads(x) for x in
+                    (snap_root / "raw_h7" / "coverage.jsonl").read_text(encoding="utf-8").splitlines()]
+        row = cov_rows[0]
+        assert row["status"] == "ok", row
+        assert row["activity_status"] == "ok", row
+        assert row["status_all_surfaces"] == "incomplete", row
+        assert row["surfaces"]["following_app"] == "partial", row
+
+        merged = Path(td) / "merged"
+        ingest_snapshots(snap_root, merged)
+        rows = build_outcomes(
+            cohort,
+            [_json.loads(x) for x in (merged / "events.jsonl").read_text(encoding="utf-8").splitlines()],
+            [_json.loads(x) for x in (merged / "coverage.jsonl").read_text(encoding="utf-8").splitlines()],
+            horizon_days=7, evaluation_ts=BASE + 20 * DAY,
+        )
+        assert rows[0]["status"] == "labeled", rows
 
 
 # ── 10. 边界 ────────────────────────────────────────────────

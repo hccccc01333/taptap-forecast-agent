@@ -15,7 +15,7 @@ from . import LONGITUDINAL_VERSION
 from .common import DAY, fingerprint, load_jsonl, parse_ts, sha256_file, to_iso, write_json, write_jsonl
 
 EVENT_COLUMNS = ("event_id", "uid_hash", "event_type", "event_ts", "observed_at", "source_surface", "snapshot_id")
-COVERAGE_COLUMNS = ("uid_hash", "window_start", "window_end", "observed_at", "status", "snapshot_id", "surfaces")
+COVERAGE_COLUMNS = ("uid_hash", "window_start", "window_end", "observed_at", "status", "snapshot_id", "surfaces", "status_all_surfaces", "activity_status")
 
 
 def stable_event_id(uid_hash: str, event_ts: int, event_type: str = "", target_id=None) -> str:
@@ -48,10 +48,11 @@ def make_event_record(raw: dict, *, observed_at: int, snapshot_id: str) -> dict 
 def make_coverage_record(
     uid_hash: str, *, window_start: int, window_end: int, observed_at: int,
     status: str, snapshot_id: str, surfaces: dict | None = None,
+    status_all_surfaces: str | None = None, activity_status: str | None = None,
 ) -> dict:
     if status not in ("ok", "incomplete", "error"):
         raise ValueError(f"coverage status 非法：{status!r}")
-    return {
+    rec = {
         "uid_hash": str(uid_hash),
         "window_start": int(window_start),
         "window_end": int(window_end),
@@ -60,6 +61,12 @@ def make_coverage_record(
         "snapshot_id": snapshot_id,
         "surfaces": dict(surfaces or {}),
     }
+    # 覆盖口径审计对照（v2 activity-only）：原口径 vs 新口径
+    if status_all_surfaces is not None:
+        rec["status_all_surfaces"] = status_all_surfaces
+    if activity_status is not None:
+        rec["activity_status"] = activity_status
+    return rec
 
 
 def write_snapshot(

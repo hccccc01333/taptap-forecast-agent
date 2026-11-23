@@ -11,6 +11,20 @@
       · 观察终点早于窗口终点 → incomplete，结局必须是 unknown（不是沉默）；
       · 没有窗口后的抓取 → error，直接排除，不参与标签。
 
+覆盖判定口径（activity-only，v2）：
+     覆盖完整性只用「有精确时间戳的用户自身行为面」判定——
+     ACTIVITY_SURFACES = feed_review / feed_moment / wishlist / badge。
+     理由：这些面产生带 event_ts 的事件（评价 / 动态 / 愿望单 / 徽章），
+     是判断「窗口内有无公开活动」的直接依据；而 following_app / fans /
+     following_user / favorite_* / detail 等关注、粉丝、收藏、资料面与
+     「用户自身是否活跃」无关（或只产 unknown 时间事件），
+     其 partial 不应把整份快照判为 incomplete。改动前因人人皆有 following_app
+     partial，导致 487 人全员 incomplete、无法评分（口径过严缺陷）。
+     注意：被剔除的关注/粉丝面事件仍照常进入时间线用于判沉默，
+     只是不再参与「覆盖是否完整」的判定——事件层与覆盖层分离。
+     完整逐面状态仍原样写入 coverage.surfaces 供审计，另记
+     activity_status 标明新口径下的结论（保留原口径作为审计对照）。
+
 用法（仓库根目录）：
     python -m longitudinal.raw_snapshots --cohort data/processed/longitudinal/cohort.json \
         --horizon-days 30 --out data/processed/longitudinal/snapshots --snapshot-id raw_h30
@@ -39,6 +53,32 @@ if str(_FEATURE_DIR) not in sys.path:
 from extract_timeline import build_timeline  # noqa: E402
 
 STATUSES = ("ok", "partial", "error")
+
+# 覆盖判定口径 v2（activity-only）：只用「有精确时间戳的用户自身行为面」判完整性。
+# 这些面在 user_features/extract_timeline.build_timeline 中产生带 event_ts 的 exact 事件，
+# 是判断「观察窗内有无公开活动」的直接依据。
+# 注意：following_user 虽也产 exact 事件，但属「关注列表」，按口径剔除；其事件仍进时间线。
+ACTIVITY_SURFACES = ("feed_review", "feed_moment", "wishlist", "badge")
+
+
+def _snapshot_status_activity(surfaces: dict[str, str]) -> str:
+    """v2 口径：仅按行为面判定覆盖完整性；无任何行为面观测则保守判 error。
+
+    - 全部行为面 ok                → ok
+    - 任一行为面 partial           → incomplete（翻页截断，可能漏事件）
+    - 任一行为面 error             → error（抓取失败）
+    - 没有任何行为面被观测到       → error（无法判断，不猜）
+    """
+    if not surfaces:
+        return "error"
+    present = [surfaces[s] for s in ACTIVITY_SURFACES if s in surfaces]
+    if not present:
+        return "error"
+    if any(v == "error" for v in present):
+        return "error"
+    if any(v == "partial" for v in present):
+        return "incomplete"
+    return "ok"
 
 
 def _load_fetches(raw_dir: Path, uid_hash: str) -> list[dict]:
@@ -112,7 +152,8 @@ def snapshot_from_raw(
             latest = fetches[-1]
             observed_at = int(latest["_observed_at"])
             surfaces = _surface_status(latest)
-            status = _snapshot_status(surfaces)
+            status_all = _snapshot_status(surfaces)  # 原口径：全部数据面（审计对照）
+            status = _snapshot_status_activity(surfaces)  # v2 口径：仅行为面
             if observed_at < end and status != "error":
                 status = "incomplete"  # 窗口还没走完
 
@@ -133,6 +174,8 @@ def snapshot_from_raw(
         coverage.append(make_coverage_record(
             uid, window_start=as_of, window_end=end, observed_at=observed_at,
             status=status, snapshot_id=sid, surfaces=surfaces,
+            status_all_surfaces=status_all if fetches else "error",
+            activity_status=status,
         ))
 
     write_snapshot(out_dir, sid, events, coverage)

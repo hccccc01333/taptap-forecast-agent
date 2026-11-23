@@ -101,7 +101,7 @@ python -m report.freshness                           # 已提交产物 vs 当前
 python -m longitudinal.run_longitudinal freeze       # 用重训工件冻结 T0 队列（当前 487 人）
 python ingestion/collectors/taptap/refresh_cohort.py --cohort data/processed/longitudinal/t0/cohort.json --horizon-days 7   # dry-run
 python -m longitudinal.run_longitudinal raw --cohort data/processed/longitudinal/t0/cohort.json --out data/processed/longitudinal/t0/observe
-python -m longitudinal.tests                         # 10 组：冻结 / 窗口 / 事件时间 / unknown / 去重 / 调度 / 增量快照 / 端到端
+python -m longitudinal.tests                         # 11 组：冻结 / 窗口 / 事件时间 / unknown / 去重 / 调度 / 增量快照 / 覆盖口径 v2 / 端到端
 ```
 
 > L2 / L3 需要本地产出的原始数据（`data/raw/user_profile/`）。
@@ -121,6 +121,7 @@ python -m longitudinal.tests                         # 10 组：冻结 / 窗口 
 | S5 展示层 | [`report/index.html`](./report/index.html)（静态自包含，离线直开） | 9 节：真实轨 L1–L3（**1,000 人 / 31,362 事件**）+ S1–S4 关键数字（S4 否决率 4.5%）+ 诚实边界；双跑逐字节一致；`_snapshot.json` + [`report.freshness`](./report/freshness.py) 校验「已提交产物 vs 当前输入」 |
 | M1 沉默预测 | [`silence_risk/`](./silence_risk/)：面板 → 特征 → 双协议评测（`silencev1`） | 1,000 人时间线：7,490 样本 / 845 用户；**时间外推 AUC 0.645 vs recency 0.599**（ΔAUC +0.046，95%CI [+0.022, +0.069]）→ M1 达标；**部署决策：冻结 logreg / trunk 基线，hgb 仅保留离线挑战者**（外推 ΔAUC +0.022，CI [−0.010, +0.052] 含 0） |
 | Agent 洞察链（P1） | [`harness/run_insight_agent.py`](./harness/run_insight_agent.py) + [`agent_eval/`](./agent_eval/)（7 场景，v2） | mock 9 步 8 工具收工（1,000 人 facts → cohort 199 人 19.9% → 干预队列 20 人（control 0 / rec 18 / recall 2）→ 报告 n=199）；评测：7 场景硬期望通过率 **1.0**、严格任务成功率 **6/7**（负向场景 `tool_outage` 期望不达标＝正确行为：收工门拒放行 4 次、不虚报成功）、错误恢复 **4/4**、越权执行 **0**、双跑逐值一致 True |
+| 纵向验证（longv0） | [`longitudinal/`](./longitudinal/)：T0 冻结 → 真实重查 → 窗口回填 | **T+21 真实回访**：487 人队列、465/487 labeled（95.5%）、AUC 0.682 vs baseline 0.607（ΔAUC **+0.075 [+0.022, +0.122]**）；离线回放 AUC 0.715 / ΔAUC +0.081；三路径一致（真实 / 回放 / 沙盘 0.682/0.715/0.686）；34→22 unknown（接口结构性限制）。仍是「公开行为活跃预测」，非平台真实流失；T+30 主窗 12-01 到期 |
 
 > 2026-11-01：S5 报告已重建，真实轨更新为 1,000 人 / 31,362 事件、S4 更新为最新工件（否决率 4.5%）；
 > 同时新增 `_snapshot.json` 与 `report.freshness`（CI 产物完整性 / 本地新鲜度校验）。
@@ -137,8 +138,8 @@ python -m longitudinal.tests                         # 10 组：冻结 / 窗口 
   采集错误 68 人（6.8%），跨批分布漂移需随批复核。
 - **流失标签**：命名 `observed_inactivity`（公开活动沉默代理），**不是**平台真实流失；
   阈值 `calibration_status = uncalibrated`（未经运营反馈校准）。`longitudinal/` 已接通
-  「T0 冻结 → 到点重查 → 窗口回填」，并已冻结 487 人队列；但 T+30 窗口 2026-12-01 才到期，
-  当前没有真实纵向分数，**仍只能引用回放级证据**，不能宣称纵向验收通过。
+  「T0 冻结 → 到点重查 → 窗口回填」，已冻结 487 人队列并于 2026-11-22 完成全员真实重查
+  （快照齐全、无 403/429），并已按 T+21 真实回访评测：465/487 labeled、AUC 0.682、ΔAUC +0.075 [+0.022, +0.122]（三路径一致）。但视界是 21 天而非原定 30 天，T+30 主窗 2026-12-01 才到期；**仍不能宣称 T+30 纵向验收通过**，当前只能引用 T+21 真实补充证据 + 回放级证据。
 - **真实主链的干预臂**：来自启发式风险分档（`risk_band_heuristic_v0`，risk_score → recall / rec / control），
   **不是因果收益估计**；效果验证走离线评测沙箱（S1–S4）与实验框架，主指标（未来 30 天公开行为沉默率）待观察窗回填。
 - **行为痕 ≠ 埋点**：只有发帖 / 评论 / 评分 / 收藏 / 关注 / 时间戳等公开痕迹；
@@ -208,12 +209,20 @@ python -m longitudinal.tests        # CI 已接入
 | 事件时间 ≠ 采集时间 | 标签按 `event_ts` 落窗，`observed_at` 只记「哪天看到」 |
 | 观测失败 ≠ 用户沉默 | `immature` / `no_observation` / `fetch_error` / `incomplete` 全部 `unknown`，不进分母 |
 | 逐面覆盖三态 | 每个数据面 `ok / partial / error`；翻页截断 = `partial`，覆盖不足 = `unknown` |
+| 覆盖口径 v2（activity-only） | 整体 `ok/incomplete/error` 只用有精确时间戳的行为面（评价 / 动态 / 愿望单 / 徽章）判定；关注 / 粉丝 / 收藏 / 资料面的 `partial` 不拖累（旧口径因 `following_app` 截断致全员不可评分）；原口径与新口径并列落盘供审计，标签定义不变 |
 | 确定性观察计划 | `scheduler.py` 按 T0 + 7/15/30/60 天排期，Agent 不自行决定抓谁 |
 
 **T0 冻结（2026-11-01T00:22:39+08:00，重训工件）**：候选 991 → 适用 **487 人**
 （排除 `no_recent_activity` 441 / `history_too_short` 62 / `no_exact_events` 1），
 指纹 `be076a9c9cc7db33`；T+30 窗口到 2026-12-01 才到期，当前 outcomes 全为 `immature`，
 不产生 AUC——**没等到窗口就不评分**。
+> 2026-11-22 已完成 487 人真实重查（快照 487/487、无限速）；覆盖口径已修正为
+> activity-only（仅有时间戳行为面判完整性，解决关注列表 partial 致全员不可评分缺陷）。
+> **T+21 真实回访评测**（今天 11-23 距 T0 21.6 天，取最大可行 n=21；窗尾 11-22 00:22，
+> 采集在窗后）：465/487 labeled（95.5%），沉默 302 / 活跃 151；AUC 0.682（baseline 0.607），
+> ΔAUC **+0.075 [+0.022, +0.122]**；重抓 34 个 unknown 后补回 12 人，AUC 稳定（0.684→0.682）。
+> 与离线回放（0.715 / +0.081）、沙盘（0.686 / +0.079）三路径一致，信号稳健。
+> 剩余 22 unknown：13 wishlist 接口持续 error、9 行为面翻页截断（结构性限制，重抓无效）。
 
 **离线回放实测（T0 = 2026-09-01，1,000 人时间线）**：cohort 725 人、回填事件 1,968 条、
 30 天口径 725/725 labeled；沉默率 78.3%；AUC 0.715（baseline 0.634），
@@ -225,7 +234,7 @@ python -m longitudinal.tests        # CI 已接入
 > 只存哈希对应关系与用途，不存画像；重查必须按排期显式执行（默认 dry-run，`--confirm` 才发请求），
 > 不做「页面还能访问就自动追踪」。映射缺失即 `unknown`，不猜不补抓。
 >
-> 因此：**采集与重查链路已接通，真实纵向验收尚未完成**——等 2026-12-01 的 T+30 窗口回填后再说。
+> 因此：**采集与重查链路已接通，已有 T+21 真实回访证据**（ΔAUC +0.075），但原定 T+30 主视界验收仍未完成——等 2026-12-01 窗口回填后再说。
 
 ## 9. Roadmap（v2：模拟环境轨）
 
