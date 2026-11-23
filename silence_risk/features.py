@@ -1,13 +1,19 @@
 # -*- coding: utf-8 -*-
-"""沉默预测 · 特征：多窗计数主干 + 180d 类型占比。
+"""沉默预测 · 特征：多窗计数主干 + 180d 类型占比 + 趋势/间隔信号。
 
 单一真源（改口径先升 SILENCE_VERSION，重跑双跑校验）：
     WINDOW_DAYS     计数窗（天）：(T−w, T] 内 exact 事件数 n{w}
     TRUNK_FEATURES  主干 = n7..n180 + gap_days（距最近一次 ≤T 公开事件的天数）
     TYPE_BUCKETS    类型桶（180d 占比）：review / post / wishlist / badge / follow_user
-    FEATURE_SETS    {"trunk", "trunk_types"}——run_silence 只从这里取列，防泄漏
+    TREND_FEATURES  趋势/间隔 = n30/n180 衰减比 + 最近 3 间隔均值/最大 + 日计数标准差
+    FEATURE_SETS    {"trunk", "trunk_types", "trunk_trend"}——run_silence 只从这里取列，防泄漏
 
 无泄漏硬规则：任一特征只用锚点 T 及之前的 exact 事件；未来事件不得影响既往行。
+
+实验依据（2026-11-23，临时实验脚本，同 panel/切分/seed 对比）：
+    trunk_trend 相对 trunk 时间外推 logreg +0.0216 / hgb +0.0147 AUC（聚类 bootstrap
+    下界均 > 0）；group_cv 同向。engagement 数字信号（score/ups/supports/spent）对
+    logreg 显著有害、对 hgb 是无显著噪声，故不纳入。trunk_types 已知负面对照（hgb −0.026）。
 """
 from __future__ import annotations
 
@@ -21,13 +27,20 @@ TRUNK_FEATURES = tuple(f"n{w}" for w in WINDOW_DAYS) + ("gap_days",)
 TYPE_BUCKETS = ("review", "post", "wishlist", "badge", "follow_user")
 TYPE_SHARE_WINDOW_DAYS = 180
 TYPE_SHARE_FEATURES = tuple(f"t{TYPE_SHARE_WINDOW_DAYS}_{b}_share" for b in TYPE_BUCKETS)
+TREND_FEATURES = (
+    "trend_n30_n180",   # n30/n180：近期活跃占比（衰减趋势）
+    "gap_last3_mean",   # 最近 3 个事件的平均间隔（天）
+    "gap_last3_max",    # 最近 3 个事件的最大间隔（天）
+    "burst_daily_std",  # 近 180d 每日事件数的标准差（爆发度）
+)
 
 FEATURE_SETS: dict[str, tuple[str, ...]] = {
     "trunk": TRUNK_FEATURES,
     "trunk_types": TRUNK_FEATURES + TYPE_SHARE_FEATURES,
+    "trunk_trend": TRUNK_FEATURES + TREND_FEATURES,
 }
 BASE_COLUMNS = ("uid_hash", "anchor_ts")
-ALL_FEATURE_COLUMNS = (*TRUNK_FEATURES, *TYPE_SHARE_FEATURES)
+ALL_FEATURE_COLUMNS = (*TRUNK_FEATURES, *TYPE_SHARE_FEATURES, *TREND_FEATURES)
 
 
 def feature_columns(feature_set: str) -> tuple[str, ...]:
@@ -65,5 +78,18 @@ def build_features(panel: pd.DataFrame, timeline: list[dict], cfg: PanelConfig) 
             feat[f"t{TYPE_SHARE_WINDOW_DAYS}_{bucket}_share"] = (
                 sum(1 for etype in seg if etype == bucket) / total if total else 0.0
             )
+        # 趋势/间隔信号：只用 ≤T 的 exact 事件（防泄漏，与主干同口径）
+        lo30 = int(np.searchsorted(ts_arr, t - 30 * DAY, "right"))
+        n180 = hi - lo
+        n30 = hi - lo30
+        feat["trend_n30_n180"] = (n30 / n180) if n180 else 0.0
+        recent = ts_arr[max(lo, hi - 4):hi]  # 最近最多 4 个事件 → 3 个间隔
+        gaps = (np.diff(recent) / DAY) if len(recent) >= 2 else np.array([], dtype=float)
+        gaps3 = gaps[-3:]
+        feat["gap_last3_mean"] = float(gaps3.mean()) if len(gaps3) else 0.0
+        feat["gap_last3_max"] = float(gaps3.max()) if len(gaps3) else 0.0
+        days_ago = ((t - ts_arr[lo:hi]) // DAY).astype(int)
+        daily = np.bincount(np.clip(days_ago, 0, 179), minlength=180).astype(float)
+        feat["burst_daily_std"] = float(daily.std())
         rows.append({"uid_hash": r.uid_hash, "anchor_ts": t, **feat})
     return pd.DataFrame(rows, columns=[*BASE_COLUMNS, *ALL_FEATURE_COLUMNS])

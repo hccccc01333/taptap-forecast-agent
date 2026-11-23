@@ -9,6 +9,7 @@
     1. 面板手算：锚点推进 / (T−pre,T] 左开右闭 / (T,T+h] 右闭 / 右截断 / 缺 index 用户
     2. 特征手算：n7..n180 与 gap_days、180d 类型占比（单一真源列序）
     3. 指标端点：完美分离 AUC=1 / 常数分 0.5 与 Brier 0.25 / Top-k 命中 / 校准表
+    3b. 概率校准：platt/isotonic 单调不改排序、过自信 Brier 改善、非法输入报错
     4. 协议完整性：group_cv 折内 uid 不跨 + OOF 全覆盖；time_extrap 切分不重叠且并集完整
     5. 无泄漏：特征列白名单；未来事件不影响既往锚点的特征
     6. 确定性：同参同种子端到端双跑一致；bootstrap 同种子可复现、换种子变；换 seed 模型分数变
@@ -30,7 +31,10 @@ from .evaluate import (
     CALIBRATION_COLUMNS, brier, calibration_table, cluster_bootstrap_auc_diff,
     metrics, precision_at_top, pr_auc, recall_at_top, roc_auc,
 )
-from .features import ALL_FEATURE_COLUMNS, FEATURE_SETS, build_features, feature_columns
+from .features import (
+    ALL_FEATURE_COLUMNS, FEATURE_SETS, TREND_FEATURES, TRUNK_FEATURES,
+    build_features, feature_columns,
+)
 from .models import make_classifier
 from .panel import PanelConfig, build_panel, load_jsonl
 from .run_silence import group_cv_oof, run_all, run_is_deterministic
@@ -167,7 +171,15 @@ def test_features_handcrafted():
 
     r30 = row("h_a", 30)
     assert (r30["n30"], r30["n180"], r30["gap_days"]) == (1, 2, 20.0)
-    assert list(FEATURE_SETS["trunk_types"]) == list(ALL_FEATURE_COLUMNS)
+    # 趋势/间隔特征（T=60，事件 0/10/35/40）：n30/n180=2/4；间隔 10/25/5
+    assert abs(r60["trend_n30_n180"] - 0.5) < 1e-12
+    assert abs(r60["gap_last3_mean"] - 40 / 3) < 1e-9
+    assert r60["gap_last3_max"] == 25.0
+    assert r60["burst_daily_std"] > 0
+    # 三个特征集都是 ALL_FEATURE_COLUMNS 的子集；trunk_trend 含趋势列
+    assert set(FEATURE_SETS["trunk_types"]).issubset(ALL_FEATURE_COLUMNS)
+    assert set(FEATURE_SETS["trunk_trend"]) == set(TRUNK_FEATURES) | set(TREND_FEATURES)
+    assert set(TREND_FEATURES).issubset(ALL_FEATURE_COLUMNS)
 
 
 # ── 3. 指标端点 ─────────────────────────────────────────────
@@ -191,6 +203,49 @@ def test_metrics_endpoints():
     assert int(cal["n"].sum()) == 4 and ((cal["observed_rate"] >= 0).all())
     cal_const = calibration_table(y, const, bins=4)
     assert int(cal_const["n"].sum()) == 4 and len(cal_const) == 1, "常数分应落单箱"
+
+
+def test_calibration():
+    """概率校准：单调不改排序（AUC 不变）；过自信概率 Brier 改善；边界显式报错。"""
+    from .calibration import calibration_snapshot, fit_calibrator
+
+    rng = np.random.default_rng(7)
+    n = 400
+    # 构造「真实概率 + 过自信放大」：模型分数比真实更极端
+    true_p = rng.uniform(0.15, 0.85, n)
+    y = (rng.uniform(0, 1, n) < true_p).astype(int)
+    overconfident = np.clip((true_p - 0.5) * 1.8 + 0.5, 0.02, 0.98)
+
+    auc_raw = roc_auc(y, overconfident)
+    for method in ("platt", "isotonic"):
+        cal = fit_calibrator(y, overconfident, method=method)
+        p_cal = cal.transform(overconfident)
+        # 单调映射：platt 严格单调 → AUC 精确不变；isotonic 是阶梯函数（平台合并同分），
+        # AUC 可小幅漂移，但不应恶化（本样例反而略升）。两者都不该大幅下降。
+        auc_cal = roc_auc(y, p_cal)
+        if method == "platt":
+            assert abs(auc_cal - auc_raw) < 1e-9
+        else:
+            assert auc_cal >= auc_raw - 0.01
+        # 输出合法概率
+        assert (p_cal >= 0).all() and (p_cal <= 1).all()
+        # 过自信场景：校准后 Brier 应降低
+        assert brier(y, p_cal) <= brier(y, overconfident) + 1e-9
+        snap = calibration_snapshot(cal)
+        assert snap["method"] == method and snap["n_train"] == n
+
+    # 边界：非法方法 / 单一类别 / 概率越界 均报错
+    for bad_fn in (
+        lambda: fit_calibrator(y, overconfident, method="bad"),
+        lambda: fit_calibrator(np.zeros(n, dtype=int), overconfident),
+        lambda: fit_calibrator(y, overconfident * 2),  # 出现 >1
+    ):
+        try:
+            bad_fn()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("非法校准输入应显式报错")
 
 
 # ── 4. 协议完整性 ───────────────────────────────────────────

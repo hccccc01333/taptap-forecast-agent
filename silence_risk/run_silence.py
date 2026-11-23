@@ -37,6 +37,7 @@ import pandas as pd
 from sklearn.model_selection import GroupKFold
 
 from . import SILENCE_VERSION
+from .calibration import METHODS as CALIBRATION_METHODS, calibration_snapshot, fit_calibrator
 from .evaluate import calibration_table, cluster_bootstrap_auc_diff, metrics
 from .features import FEATURE_SETS, build_features, feature_columns
 from .models import LEARNERS, hyperparams_snapshot, make_classifier
@@ -52,17 +53,25 @@ GROUP_PROTOCOL = "group_cv"
 TIME_PROTOCOL = "time_extrap"
 PROTOCOLS = (GROUP_PROTOCOL, TIME_PROTOCOL)
 HEURISTIC = "heuristic"
-SCORERS = (HEURISTIC, *LEARNERS)
+CALIBRATED = tuple(f"{l}_calibrated" for l in LEARNERS)
+SCORERS = (HEURISTIC, *LEARNERS, *CALIBRATED)
 N_BOOT = 1000
 PREDICTION_COLUMNS = (
     "protocol", "split", "uid_hash", "anchor_ts", "label", "left_truncated",
     "score_heuristic", "score_logreg", "score_hgb",
+    "score_logreg_calibrated", "score_hgb_calibrated",
 )
+
+
+def is_probabilistic(scorer: str) -> bool:
+    """规则分非概率（不上 Brier）；其余（含校准后）都是概率。"""
+    return scorer != HEURISTIC
 NOTES = (
     "口径：Future Public Inactivity Prediction（锚点 T；(T, T+h] 无 exact 事件即沉默），不叫 churn",
     "heuristic 基线 = gap_days（距最近一次公开事件天数，recency 规则），非概率 → 不上 Brier / 校准",
     "logreg 未使用 class_weight（与可行性快检的差异）：概率按基准率校准；排序 / AUC 不受影响",
     "特征只取自锚点 T 及之前的公开事件；产出只含聚合指标与 uid_hash，不含原始行为明细",
+    "概率校准（platt/isotonic）：仅 time_extrap 生效，用训练侧 GroupKFold OOF 概率拟合，测试标签全程不参与；不改排序（AUC 不变），只改善 Brier / 概率可信度",
     "M1 达标线：只看时间外推，AUC 差（hgb vs recency）95% 聚类 bootstrap 下界 > 0",
 )
 
@@ -101,14 +110,18 @@ def group_cv_oof(
 
 
 def protocol_scores(
-    protocol: str, X: pd.DataFrame, y, groups, anchors, *, cv: int, split_ts: int, seed: int
+    protocol: str, X: pd.DataFrame, y, groups, anchors, *, cv: int, split_ts: int, seed: int,
+    calibration_method: str | None = None,
 ) -> dict:
     """一个协议下全部 scorer 的分数。
 
     返回 {"eval_mask": bool 数组, "scores": {scorer: 分数数组}, "split": "oof"/"test",
-          "fold_ids": 数组或 None}；time_extrap 只在 eval_mask 行有分数。
+          "fold_ids": 数组或 None, "calibrators": {learner: 校准器快照或 None}}；
+    time_extrap 只在 eval_mask 行有分数。
+    校准（若指定）只用训练侧 OOF 概率拟合，绝不碰测试标签——防泄漏。
     """
     n = len(y)
+    calibrators: dict = {}
     if protocol == GROUP_PROTOCOL:
         if len(np.unique(groups)) < cv:
             raise ValueError(f"group_cv：用户数（{len(np.unique(groups))}）少于折数（{cv}）")
@@ -117,7 +130,9 @@ def protocol_scores(
         for learner in LEARNERS:
             oof, fold_ids = group_cv_oof(X, y, groups, cv, learner, seed)
             scores[learner] = oof
-        return {"eval_mask": np.ones(n, dtype=bool), "scores": scores, "split": "oof", "fold_ids": fold_ids}
+            calibrators[learner] = None  # group_cv 的 OOF 已是交叉拟合，不另做校准
+        return {"eval_mask": np.ones(n, dtype=bool), "scores": scores, "split": "oof",
+                "fold_ids": fold_ids, "calibrators": calibrators}
     if protocol == TIME_PROTOCOL:
         tr, te = anchors < split_ts, anchors >= split_ts
         if not tr.any():
@@ -128,12 +143,24 @@ def protocol_scores(
             if len(np.unique(y[m])) < 2:
                 raise ValueError(f"time_extrap：{side}侧类别不全（仅 {np.unique(y[m]).tolist()}），无法评估")
         scores = {HEURISTIC: heuristic_scores(X)}
+        X_tr, y_tr, g_tr = X.loc[tr], y[tr], groups[tr]
         for learner in LEARNERS:
-            model = make_classifier(learner, seed).fit(X.loc[tr], y[tr])
+            model = make_classifier(learner, seed).fit(X_tr, y_tr)
             prob = np.full(n, np.nan)
             prob[te] = model.predict_proba(X.loc[te])[:, 1]
             scores[learner] = prob
-        return {"eval_mask": te, "scores": scores, "split": "test", "fold_ids": None}
+            if calibration_method:
+                # 训练侧 OOF 概率 → 拟合校准器 → 应用到测试侧（测试标签全程不参与拟合）
+                tr_oof, _ = group_cv_oof(X_tr, y_tr, g_tr, cv, learner, seed)
+                cal = fit_calibrator(y_tr, tr_oof, method=calibration_method)
+                cal_scores = np.full(n, np.nan)
+                cal_scores[te] = cal.transform(prob[te])
+                scores[f"{learner}_calibrated"] = cal_scores
+                calibrators[learner] = calibration_snapshot(cal)
+            else:
+                calibrators[learner] = None
+        return {"eval_mask": te, "scores": scores, "split": "test",
+                "fold_ids": None, "calibrators": calibrators}
     raise ValueError(f"未知协议：{protocol!r}（支持 {PROTOCOLS}）")
 
 
@@ -148,16 +175,19 @@ def run_all(
     split_until: str = "2025-12-31",
     top_frac: float = 0.10,
     seed: int = 7,
-    feature_set: str = "trunk",
+    feature_set: str = "trunk_trend",
     n_boot: int = N_BOOT,
+    calibration_method: str = "platt",
 ) -> dict:
-    """面板 → 特征 → 双协议 × 三 scorer 评测 → ΔAUC / 消融 / 稳健性；同参同种子逐值一致。"""
+    """面板 → 特征 → 双协议 × scorer 评测（含概率校准）→ ΔAUC / 消融 / 稳健性；同参同种子逐值一致。"""
     if isinstance(cv, bool) or not isinstance(cv, int) or cv < 2:
         raise ValueError(f"cv 需为 ≥2 的整数（当前 {cv!r}）")
     if not 0.0 < top_frac <= 1.0:
         raise ValueError(f"top_frac 需在 (0,1] 内（当前 {top_frac}）")
     if isinstance(n_boot, bool) or not isinstance(n_boot, int) or n_boot < 1:
         raise ValueError(f"n_boot 需为正整数（当前 {n_boot!r}）")
+    if calibration_method not in CALIBRATION_METHODS:
+        raise ValueError(f"未知校准方法：{calibration_method!r}（支持 {CALIBRATION_METHODS}）")
     cols_main = feature_columns(feature_set)  # 未知名在此显式报错
     split_ts = split_ts_from(split_until)
 
@@ -183,8 +213,12 @@ def run_all(
     calibration_frames: list[pd.DataFrame] = []
     for proto in PROTOCOLS:
         key = f"{GROUP_PROTOCOL}{cv}" if proto == GROUP_PROTOCOL else TIME_PROTOCOL
-        main = protocol_scores(proto, X_main, y, groups, anchors, cv=cv, split_ts=split_ts, seed=seed)
+        main = protocol_scores(
+            proto, X_main, y, groups, anchors, cv=cv, split_ts=split_ts, seed=seed,
+            calibration_method=calibration_method,
+        )
         mask = main["eval_mask"]
+        scorers_here = tuple(s for s in SCORERS if s in main["scores"])
         res: dict = {
             "protocol": key,
             "split": main["split"],
@@ -192,13 +226,14 @@ def run_all(
             "pos_rate": float(y[mask].mean()),
             "scorers": {},
             "deltas": {},
+            "calibrators": main["calibrators"],
         }
-        for scorer in SCORERS:
+        for scorer in scorers_here:
             score = main["scores"][scorer]
             res["scorers"][scorer] = metrics(
-                y[mask], score[mask], probabilistic=scorer != HEURISTIC, top_frac=top_frac
+                y[mask], score[mask], probabilistic=is_probabilistic(scorer), top_frac=top_frac
             )
-            if scorer != HEURISTIC:
+            if is_probabilistic(scorer):
                 cal = calibration_table(y[mask], score[mask], bins=10)
                 cal.insert(0, "protocol", key)
                 cal.insert(1, "scorer", scorer)
@@ -218,7 +253,10 @@ def run_all(
                     "auc_trunk": auc, "auc_trunk_types": auc, "delta": 0.0,
                 }
         else:
-            alt = protocol_scores(proto, X_alt, y, groups, anchors, cv=cv, split_ts=split_ts, seed=seed)
+            alt = protocol_scores(
+                proto, X_alt, y, groups, anchors, cv=cv, split_ts=split_ts, seed=seed,
+                calibration_method=None,
+            )
             for learner in LEARNERS:
                 auc_alt = metrics(
                     y[mask], alt["scores"][learner][mask], probabilistic=True, top_frac=top_frac
@@ -237,8 +275,8 @@ def run_all(
                     "pos_rate": float(y[sub].mean()),
                     "scorers": {
                         s: metrics(y[sub], main["scores"][s][sub],
-                                   probabilistic=s != HEURISTIC, top_frac=top_frac)
-                        for s in SCORERS
+                                   probabilistic=is_probabilistic(s), top_frac=top_frac)
+                        for s in scorers_here
                     },
                     "deltas": {
                         "hgb_vs_heuristic": cluster_bootstrap_auc_diff(
@@ -262,11 +300,12 @@ def run_all(
                 "left_truncated": left_trunc,
             }
         )
-        for scorer in SCORERS:
+        for scorer in scorers_here:
             pred[f"score_{scorer}"] = np.round(main["scores"][scorer], 6)
         if proto == TIME_PROTOCOL:
             pred = pred.loc[mask]
-        prediction_frames.append(pred.loc[:, list(PREDICTION_COLUMNS)].reset_index(drop=True))
+        cols_here = [c for c in PREDICTION_COLUMNS if c in pred.columns]
+        prediction_frames.append(pred.loc[:, cols_here].reset_index(drop=True))
         protocols[key] = res
 
     predictions = pd.concat(prediction_frames, ignore_index=True)
@@ -300,6 +339,7 @@ def run_all(
         "feature_set": feature_set,
         "feature_columns": list(cols_main),
         "n_boot": int(n_boot),
+        "calibration_method": calibration_method,
         "protocols": [f"{GROUP_PROTOCOL}{cv}", TIME_PROTOCOL],
         "scorers": list(SCORERS),
     }
@@ -410,19 +450,29 @@ def format_report(run: dict) -> str:
         f"（h={p['horizon']}d · step={p['step']}d · pre={p['pre_window']}d）",
         f"[info] 协议：{GROUP_PROTOCOL}{cfg['cv']}（按 uid 分组 OOF）+ {TIME_PROTOCOL}"
         f"（训 <{cfg['split_until']} → 测 ≥）｜feature_set={cfg['feature_set']}"
-        f"｜seed={cfg['seed']}｜n_boot={cfg['n_boot']}",
+        f"｜seed={cfg['seed']}｜n_boot={cfg['n_boot']}｜校准={cfg['calibration_method']}",
     ]
     for key, res in run["protocols"].items():
         lines.append(f"[info] {key}（{res['split']}）评测 {res['n_eval']} 行"
                      f"｜沉默率 {res['pos_rate']:.1%}")
-        lines.append(f"       {'scorer':<10}{'AUC':>8}{'PR-AUC':>9}{'Rec@10%':>9}{'Prec@10%':>9}{'Brier':>8}")
-        for scorer in SCORERS:
-            m = res["scorers"][scorer]
+        lines.append(f"       {'scorer':<20}{'AUC':>8}{'PR-AUC':>9}{'Rec@10%':>9}{'Prec@10%':>9}{'Brier':>8}")
+        for scorer, m in res["scorers"].items():
             brier = f"{m['brier']:.3f}" if m["brier"] is not None else "—"
             lines.append(
-                f"       {scorer:<10}{m['roc_auc']:>8.3f}{m['pr_auc']:>9.3f}"
+                f"       {scorer:<20}{m['roc_auc']:>8.3f}{m['pr_auc']:>9.3f}"
                 f"{m['recall_top']:>9.3f}{m['precision_top']:>9.3f}{brier:>8}"
             )
+        # 校准对比（Brier / PR-AUC 变化；AUC 单调不变是预期）
+        for learner in LEARNERS:
+            raw = res["scorers"].get(learner)
+            cal = res["scorers"].get(f"{learner}_calibrated")
+            if raw and cal:
+                lines.append(
+                    f"       校准 {learner}（{cfg['calibration_method']}）："
+                    f"Brier {raw['brier']:.3f}→{cal['brier']:.3f}"
+                    f"｜PR-AUC {raw['pr_auc']:.3f}→{cal['pr_auc']:.3f}"
+                    f"｜AUC {raw['roc_auc']:.3f}→{cal['roc_auc']:.3f}（单调变换，应相等）"
+                )
         for name, d in res["deltas"].items():
             lines.append(
                 f"       ΔAUC {name}: {d['delta']:+.3f}"
@@ -473,7 +523,10 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--split-until", default="2025-12-31", help="时间外推切分：训练 ≤ 该日（默认 2025-12-31）")
     ap.add_argument("--top-frac", type=float, default=0.10, help="Top-k%% 指标的名额比例（默认 0.10）")
     ap.add_argument("--seed", type=int, default=7, help="随机种子（默认 7）")
-    ap.add_argument("--feature-set", choices=tuple(FEATURE_SETS), default="trunk", help="特征集（默认 trunk）")
+    ap.add_argument("--feature-set", choices=tuple(FEATURE_SETS), default="trunk_trend",
+                    help="特征集（默认 trunk_trend = 趋势/间隔增强；trunk 为原始主干，trunk_types 为已知负面对照）")
+    ap.add_argument("--calibration-method", choices=CALIBRATION_METHODS, default="platt",
+                    help="概率校准方法，仅 time_extrap 生效；训练侧 OOF 拟合并防泄漏（默认 platt）")
     ap.add_argument("--no-verify", action="store_true", help="跳过双跑一致性校验")
     return ap.parse_args()
 
@@ -492,6 +545,7 @@ def main() -> int:
         timeline_path=Path(args.timeline), index_path=Path(args.index), cfg=cfg,
         cv=args.cv, split_until=args.split_until, top_frac=args.top_frac,
         seed=args.seed, feature_set=args.feature_set,
+        calibration_method=args.calibration_method,
     )
     try:
         run = run_all(**kwargs)

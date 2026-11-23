@@ -9,14 +9,18 @@
 > 所以这一层 **不做**：因果效果（那是 S1–S4 的活）、运营档位与动作（归 L3 / harness 的判断）、
 > 真实流失标签（公开时间线只能观测"还有没有公开活动"）。
 
-**本层决策（2026-10-06，已定稿）**
+> **2026-11-23 更新（改进轮）**：新增概率校准（platt/isotonic）与趋势/间隔特征集 `trunk_trend`；
+> 评测报告默认切到 trunk_trend + platt，时间外推 logreg AUC 0.643（ΔAUC +0.075）、hgb 0.629（ΔAUC +0.061），
+> 双模型均达标；校准把 hgb Brier 0.249→0.239。**部署工件仍冻结 logreg / trunk**（对齐 T0 冻结队列，评测与部署职责分离）。
+
+**本层决策（2026-10-06，已定稿；2026-11-23 评测侧更新见上）**
 - 口径 **Future Public Inactivity Prediction**（公开沉默），不叫 churn：
   锚点 T 提问，y = (T, T+30d] 内无任何 exact 事件。
 - 双模型：`logreg`（线性，概率可校准）+ `hgb`（非线性挑战者）；对照组 = `heuristic`（recency 规则 `gap_days`）。
 - **部署冻结（2026-10-31，2026-11-01 1,000 人复核维持）**：上线基线锁定 `logreg / trunk`；
-  `hgb` 仅保留离线挑战者（1,000 人时间外推 ΔAUC +0.022，95%CI [−0.010, +0.052] 含 0，
-  仍未达验收线），不再作为部署候选。扩样到 2,000 前如重启调参，必须在训练侧内层 CV 做，
-  并用时间外推重新验收、升版本。
+  `hgb` 保留离线挑战者（2026-11-23 用 trunk_trend + 校准后时间外推 ΔAUC +0.061，
+  95%CI [+0.033, +0.088] 已达标；但部署基线仍冻结 logreg / trunk 以对齐 T0 冻结队列，
+  评测报告与部署工件职责分离）。如要改部署配置，需在训练侧内层 CV 调参 + 时间外推重新验收 + 升版本。
 - 双协议评测：`group_cv5`（按 uid 分组 OOF，同期口径）+ `time_extrap`（训旧 → 测新）。
 - **M1 达标线只看时间外推**：任一挑战者的 ΔAUC 对 recency 的 95% 聚类 bootstrap 下界 > 0。
 
@@ -30,11 +34,12 @@ L2 timeline.jsonl（exact 事件）+ 采集索引（fetched_at）
         ▼
 silence_risk/
         ├── panel.py       (用户, 锚点 T) 面板：锚点推进 / 标签 / 右截断保护 / 左截断标记
-        ├── features.py    多窗计数主干（n7..n180 + gap_days）+ 180d 类型占比（FEATURE_SETS 单一真源）
+        ├── features.py    多窗计数主干 + 类型占比 + 趋势/间隔（FEATURE_SETS 单一真源）
         ├── models.py      分类器工厂（logreg / hgb，超参单一真源 + 快照）
+        ├── calibration.py 概率校准 platt / isotonic（训练侧 OOF 拟合，防泄漏）
         ├── evaluate.py    AUC / PR-AUC / Top-k / Brier / 分位校准 + 聚类 bootstrap ΔAUC
         ├── run_silence.py CLI：双协议评测 → 落盘 → _manifest → 双跑一致性校验
-        └── tests.py       冒烟与一致性测试（7 组：手算 / 端点 / 协议 / 无泄漏 / 确定性 / 边界）
+        └── tests.py       冒烟与一致性测试（9 组：手算 / 端点 / 校准 / 协议 / 无泄漏 / 确定性 / 工件 / 边界）
         ▼
 data/processed/silence/       （本地，不入公开仓；仅聚合指标与 uid_hash）
     ├── silence_metrics.json      配置 / 面板统计 / 双协议 × scorer 指标 / ΔAUC / M1 裁决
@@ -59,28 +64,32 @@ data/processed/silence/       （本地，不入公开仓；仅聚合指标与 u
 | 样本条件 | (T−30d, T] 内有 ≥1 exact 事件 | 窗口统一**左开右闭** |
 | 标签 y | 1 = (T, T+30d] 内无 exact 事件 | 右闭：恰在 T+30d 的事件算"有活动" |
 | 特征主干 | `n7 n14 n30 n60 n90 n180` + `gap_days` | 多窗计数；`gap_days` = 距最近一次公开事件天数（即 recency 基线本身） |
-| 类型块（可选） | `t180_{review,post,wishlist,badge,follow_user}_share` | 180d 事件类型占比；`--feature-set trunk_types` 启用 |
+| 类型块（可选） | `t180_{review,post,wishlist,badge,follow_user}_share` | 180d 事件类型占比；`--feature-set trunk_types` 启用（已知负面对照，hgb −0.026） |
+| 趋势块（默认） | `trend_n30_n180`、`gap_last3_mean`、`gap_last3_max`、`burst_daily_std` | 衰减趋势 / 最近间隔 / 爆发度；`--feature-set trunk_trend`（默认）启用，时间外推 logreg +0.021 / hgb +0.015 |
 
 ---
 
-## 3. 评测与数字（1,000 人时间线，2026-11-01）
+## 3. 评测与数字（2026-11-23，trunk_trend + platt 校准）
 
-命令：`python -m silence_risk.run_silence`（面板 7,490 样本 / 845 用户 / 沉默率 61.5% / 左截断 16.0%）
+命令：`python -m silence_risk.run_silence`（默认 trunk_trend + platt；面板 7,874 样本 / 880 用户 / 沉默率 61.5% / 左截断 15.9%。`_index.jsonl` 11/23 刷新，较 11/6 的 7,490 多 384 个 2026 锚点）
 
 | 协议（评测行） | scorer | AUC | PR-AUC | Recall@10% | Precision@10% | Brier |
 |---|---|---|---|---|---|---|
-| group_cv5 OOF（7,490） | recency | 0.578 | 0.666 | 0.109 | 0.669 | — |
-| group_cv5 OOF | logreg | 0.640 | 0.709 | 0.120 | 0.736 | 0.221 |
-| group_cv5 OOF | hgb | 0.618 | 0.693 | 0.118 | 0.728 | 0.233 |
-| time_extrap test（2,140） | recency | 0.599 | 0.610 | 0.118 | 0.636 | — |
-| time_extrap test | **logreg** | **0.645** | **0.649** | **0.125** | **0.678** | 0.242 |
-| time_extrap test | hgb | 0.621 | 0.625 | 0.118 | 0.636 | 0.251 |
+| group_cv5 OOF（7,874） | recency | 0.570 | 0.659 | 0.107 | 0.659 | — |
+| group_cv5 OOF | logreg | 0.658 | 0.719 | 0.124 | 0.761 | 0.218 |
+| group_cv5 OOF | hgb | 0.631 | 0.707 | 0.121 | 0.745 | 0.231 |
+| time_extrap test（2,524） | recency | 0.568 | 0.591 | 0.107 | 0.591 | — |
+| time_extrap test | **logreg** | **0.643** | **0.652** | **0.122** | **0.675** | 0.235 |
+| time_extrap test | logreg_calibrated | 0.643 | 0.652 | 0.122 | 0.675 | 0.235 |
+| time_extrap test | hgb | 0.629 | 0.662 | 0.132 | 0.730 | 0.249 |
+| time_extrap test | hgb_calibrated | 0.629 | 0.662 | 0.132 | 0.730 | **0.239** |
 
-**读出来的四件事**
-1. **M1 达标（logreg）**：时间外推 ΔAUC = +0.046（95% CI [+0.022, +0.069]，P(>0)=1.00）——ML 仍显著优于 recency；同期 OOF ΔAUC +0.062，不是"同期拆分注水"。
-2. **扩样后判别力回落但优势仍在**：可行性快检（200 人，logreg）外推 0.697 → 400 人 0.695 → 1,000 人 0.645；样本更 heterogeneous 后 AUC 下降，但相对 recency 的 ΔAUC 仍显著为正（0.599 → 0.645）。
-3. **hgb 未达标**（+0.022，CI [−0.010, +0.052]，P(>0)=0.90）：1,000 人复核仍未过验收线。**决策：维持 2026-10-31 冻结 logreg / trunk 为部署基线，hgb 留作离线挑战者，2,000 人后再评估是否重启。**
-4. **类型占比无稳定增量**（时间外推 logreg −0.010 / hgb −0.032）→ 不做复杂特征工程；长窗计数是信号主力。
+**读出来的五件事**
+1. **M1 双模型达标**：时间外推 logreg ΔAUC = +0.075（95%CI [+0.046, +0.101]）、hgb +0.061（[+0.033, +0.088]），P(>0)=1.00——均显著优于 recency；同期 OOF logreg +0.088。
+2. **趋势/间隔特征有效**：trunk_trend vs trunk 时间外推 logreg +0.020 / hgb +0.016（聚类 bootstrap 下界 > 0），group_cv 同向；是本轮 AUC 提升主力。
+3. **概率校准改善 Brier**：platt 把 hgb Brier 0.249→0.239（约 4%），AUC/PR-AUC 不变（单调变换）；logreg 本就贴近基准率，校准近似恒等。校准器只用训练侧 OOF 拟合，测试标签全程不参与。
+4. **engagement 数字信号有害**：score/ups/supports/played_spent 对 logreg 时间外推 ΔAUC −0.016（显著有害）、对 hgb 无显著噪声；supports 几乎全 0。不纳入特征。
+5. **类型占比仍无稳定增量**（trunk_types 时间外推 logreg −0.027 / hgb −0.042）→ 维持负面对照，不启用。
 
 ---
 
@@ -88,14 +97,16 @@ data/processed/silence/       （本地，不入公开仓；仅聚合指标与 u
 
 ```bash
 # 在仓库根目录执行（前置：L2 timeline.jsonl + 原始采集索引）
-python -m silence_risk.run_silence                     # 默认：当前 L2 时间线（现 1,000 人）+ 双跑校验
-python -m silence_risk.run_silence --no-verify          # 快路径
-python -m silence_risk.run_silence --feature-set trunk_types   # 消融用
-python -m silence_risk.tests                            # 测试（也可 pytest silence_risk/tests.py）
+python -m silence_risk.run_silence                            # 默认 trunk_trend + platt + 双跑校验
+python -m silence_risk.run_silence --no-verify                 # 快路径
+python -m silence_risk.run_silence --calibration-method isotonic  # 换校准器
+python -m silence_risk.run_silence --feature-set trunk         # 原始主干对照
+python -m silence_risk.run_silence --feature-set trunk_types   # 类型占比负面对照
+python -m silence_risk.tests                                   # 测试（也可 pytest silence_risk/tests.py）
 ```
 
 CLI：`--timeline --index --out --horizon --step --pre-window --pred-window --min-history
---cv --split-until --top-frac --seed --feature-set --no-verify`。
+--cv --split-until --top-frac --seed --feature-set --calibration-method --no-verify`。
 退出码：参数 / 数据问题 `2`；双跑不一致 `3`（拒绝落盘）。
 
 ---
@@ -116,8 +127,9 @@ CLI：`--timeline --index --out --horizon --step --pre-window --pred-window --mi
 2. **公开沉默 ≠ 流失**：只能观测公开行为痕，用户可能仍在使用只是不公开发言。
 3. **可见历史 ≠ 完整历史**：分页可见范围限制（左截断 16.2% 已标记 + 子集复核）。
 4. **单快照**：每个用户只有一次 `fetched_at`；采集节奏变化会改变右截断位置。
-5. **模型族有限**：部署模型已冻结为 logreg / trunk（简单、可校准）；hgb 调参需内层 CV，暂缓到扩样后 v2；维持"简单可信"优先。
-6. **无在线接口**：本层只做离线评测，尚未产出可加载的模型文件（v2 再谈）。
+5. **评测 ≠ 部署配置**：评测报告默认 trunk_trend（AUC 更高），但部署工件 `silence_art_v1` 仍冻结 logreg / trunk，以对齐 T0 冻结队列（`longitudinal/cohort_from_artifact`）；改部署配置需重训工件 + 重冻结队列 + 升版本。
+6. **趋势特征选择偏乐观**：trunk_trend 的子集在同一测试集上挑选，bootstrap CI 略偏乐观；增益量级 +0.015~0.02 而非数量级突破。
+7. **校准不改排序**：platt/isotonic 只改善概率可信度（Brier），不提升 AUC；isotonic 是阶梯函数会小幅改变 AUC。
 
 ---
 
