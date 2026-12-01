@@ -6,6 +6,8 @@
 #   ④ agent_eval.regression Agent 评测 v2：7 场景 mock 回归（双跑逐值对拍 + 硬期望门槛 + 安全指标）
 #   ⑤ report.freshness     S5 报告产物完整性（公开仓无 data/ 时只做快照 ↔ HTML ↔ manifest 闭合；
 #                          本地/带数据 runner 会额外校验「已提交产物 vs 当前输入」新鲜度）
+#   ⑥ demo.tests           零门槛 demo（合成数据）：端到端可跑 / 双跑一致 / 三态完备划分
+#                          / unknown 不填补 / 行为面缺陷隔离——这是陌生人接触仓库的第一入口
 name: ci
 
 on:
@@ -32,6 +34,8 @@ jobs:
         run: python -m silence_risk.tests
       - name: 纵向验证测试（longv0）
         run: python -m longitudinal.tests
+      - name: 零门槛 demo（合成数据端到端 + 不填补口径）
+        run: python -m demo.tests
       - name: Agent 评测 v2（7 场景 mock 回归）
         run: python -m agent_eval.regression
       - name: S5 报告产物完整性 / 新鲜度

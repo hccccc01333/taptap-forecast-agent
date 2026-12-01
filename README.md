@@ -10,6 +10,12 @@
 **[▶ 打开在线报告（GitHub Pages，无需安装）](https://hccccc01333.github.io/game-churn-agent/)** —
 真实轨 L1–L3 + 纵向验证 T+30 + 模拟轨 S1–S4，一张离线自包含页面。
 
+<sub>
+
+**[English version →](./README.en.md)** ｜ **[AGENTS.md](./AGENTS.md)（给 AI Agent 的操作说明）**
+
+</sub>
+
 > 「公开行为痕」= 发帖 / 评论 / 评分 / 收藏 / 关注 / 时间戳等**任何人都能看到**的痕迹。
 > 不含 App 埋点、曝光、停留、支付——所以本项目从不声称预测「平台真实流失」，
 > 只预测「**公开行为活跃**」。
@@ -48,15 +54,41 @@
 
 ---
 
-## 30 秒跑起来（不需要任何数据）
+## 60 秒验证：不用凭证、不用数据、不用联网
+
+本仓库的头条结论依赖"自采 487 人 + 等 30 天真实时间"，你无法在本地复现它——**但机器本身可以验**。
 
 ```bash
 pip install -r requirements.txt
+python -m demo.run_demo
+```
 
+用确定性合成数据完整走一遍：**T0 冻结 → 逐次抓取快照 → 合并去重 → 覆盖三态 → 标签回填 →
+AUC / ΔAUC / 聚类 bootstrap → 双跑逐值一致**。约 2 秒跑完，输出像这样：
+
+```
+[info] 合成数据纵向验证：240 用户｜事件 167 条｜覆盖记录 240 条
+[info] 覆盖三态：labeled 215 / unknown 25（{'fetch_error': 10, 'incomplete': 15}）
+model AUC=0.843    baseline AUC=0.776
+ΔAUC=+0.068 95%CI=[+0.013, +0.123] P(>0)=0.99
+[lesson] 若把这 25 个 unknown 强行当成「沉默」：AUC 0.843 → 0.808（变化 -0.035）
+[ok] 双跑逐值一致：True
+```
+
+> 数字是**合成的**，不要引用成真实结论。这一课是重点：把 unknown 强行填补后 AUC 变了 **-0.035**，
+> 而换个缺陷结构它也可能变正——**方向不可控、又无法审计**，所以本仓库宁可不评分。
+
+用 AI Agent 接手？读 [**AGENTS.md**](./AGENTS.md)：里面有操作顺序、全量测试命令、
+改代码前必读的 7 条硬规则，以及"哪些命令本来就会失败（属正常）"。
+
+## 其它纯离线模块（无需任何数据）
+
+```bash
 python -m harness.run_agent            # 自研 Agent Harness 主循环（MockModel，离线）
 python -m simulator.run_sim --no-fit   # S1 用户模拟器：三臂干预 + 真值 CATE
 python -m bandit.run_bandit --no-fit   # S3 Bandit 策略学习：LinUCB / Thompson
-python -m harness.tests && python -m silence_risk.tests && python -m longitudinal.tests
+python -m harness.tests && python -m silence_risk.tests \
+  && python -m longitudinal.tests && python -m demo.tests
 ```
 
 真实数据轨（L1→L2→L3）需要自采公开数据，见下方 [完整 Quickstart](#完整-quickstart)。
@@ -180,6 +212,7 @@ python -m longitudinal.run_longitudinal replay --t0 2026-09-01 --now-ts 17930000
 ├── silence_risk/                       # M1 沉默预测：面板口径 + 多窗/趋势特征 + 双协议 + 概率校准
 ├── longitudinal/                       # 纵向验证：T0 冻结 → 到点重查 → 窗口回填 → 评分
 ├── report/                             # S5 展示层：全链路产出 → 静态自包含 HTML（零依赖 / 离线直开）
+├── demo/                               # 零门槛入口：合成数据 60 秒跑通纵向验证全链路
 ├── calibration/                        # Reddit 公开数据 → 模拟器参数校准（分布锚点，非主锚）
 └── data/                               # 本地数据域（不入库）：raw / processed
 ```
