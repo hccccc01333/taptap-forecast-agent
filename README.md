@@ -7,6 +7,9 @@
 ![Reproducible](https://img.shields.io/badge/reproducible-byte--identical-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-3b82f6)
 
+**[▶ 打开在线报告（GitHub Pages，无需安装）](https://hccccc01333.github.io/game-churn-agent/)** —
+真实轨 L1–L3 + 纵向验证 T+30 + 模拟轨 S1–S4，一张离线自包含页面。
+
 > 「公开行为痕」= 发帖 / 评论 / 评分 / 收藏 / 关注 / 时间戳等**任何人都能看到**的痕迹。
 > 不含 App 埋点、曝光、停留、支付——所以本项目从不声称预测「平台真实流失」，
 > 只预测「**公开行为活跃**」。
