@@ -25,3 +25,5 @@ mlruns/
 .vscode/
 .DS_Store
 Thumbs.db
+# 工具产物（HTML 分享包）
+.trae-html-share-packages/
