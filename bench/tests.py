@@ -60,6 +60,11 @@ def test_exact_scoring():
     assert _res("P-total", "这批用户共 3 人。")["passed"] is True
     assert _res("P-total", "这批用户共 4 人。")["passed"] is False
     assert _res("P-total", "没有数字")["passed"] is False
+    # 倾倒数据（把所有数字一次列出）不得算作答
+    dump = _res("P-total", "活跃档 249/249/251/150/101，风险 201，迁移 911，合计 1000，另有 3 条")
+    assert dump["passed"] is False and dump.get("dumped") is True, dump
+    # 正常一两句话作答仍然通过
+    assert _res("P-total", "共 3 人，占全部样本。")["passed"] is True
     # 沉睡档 1 人 / 中频 1 人 / 头部 1 人
     assert _res("P-dormant", "dormant 档 1 人")["passed"] is True
     assert _res("P-mid", "中频 1 人")["passed"] is True

@@ -311,10 +311,15 @@ def _loop_arm(arm: str, task: Task, facts: list[dict], model, meter: _Meter,
         if not isinstance(args, dict):
             observations.append({"error": "args 必须是对象"})
             continue
+        strict = arm in ("A05", "A06", "A07", "A08")
         try:
-            obs = call_tool(action, facts, {**TOOL_DEFAULT_ARGS.get(action, {}), **args})
+            obs = call_tool(action, facts,
+                            {**TOOL_DEFAULT_ARGS.get(action, {}), **args}, strict=strict)
         except ToolError as exc:
             observations.append({"tool": action, "error": str(exc)})
+            continue
+        except Exception as exc:        # noqa: BLE001 - 单次工具异常不应中止整题
+            observations.append({"tool": action, "error": f"{type(exc).__name__}: {exc}"})
             continue
         arts[action] = obs
         used.add(action)

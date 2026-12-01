@@ -193,11 +193,40 @@ TOOL_DEFAULT_ARGS: dict[str, dict] = {
 }
 
 
-def call_tool(name: str, facts: list[dict], args: dict | None = None) -> dict:
+def _accepted_kwargs(fn) -> set[str]:
+    import inspect
+
+    sig = inspect.signature(fn)
+    return {p.name for p in sig.parameters.values()
+            if p.kind is inspect.Parameter.KEYWORD_ONLY}
+
+
+def call_tool(name: str, facts: list[dict], args: dict | None = None,
+              *, strict: bool = True) -> dict:
+    """调用工具。
+
+    `strict=True`（Harness 类架构）：未知参数按契约拒绝，抛 ToolError 让模型重试——
+        这正是"工具契约 + 参数 Schema 校验"的作用。
+    `strict=False`（ReAct 类架构）：忽略未知参数，只要能调就调。
+    两种行为都是有意设计的对照组差异，不是 bug。
+    """
     fn = TOOLS.get(name)
     if fn is None:
         raise ToolError(f"未注册的工具：{name}")
-    return fn(facts, **(args or {}))
+    args = dict(args or {})
+    accepted = _accepted_kwargs(fn)
+    unknown = set(args) - accepted
+    if unknown:
+        if strict:
+            raise ToolError(
+                f"参数不合契约：{sorted(unknown)}；该工具只接受 {sorted(accepted)}"
+            )
+        for k in unknown:
+            args.pop(k)
+    try:
+        return fn(facts, **args)
+    except TypeError as exc:            # 参数类型/缺参 → 统一成契约错误
+        raise ToolError(f"参数不合法：{exc}") from exc
 
 
 def tools_for_task(task: Task) -> tuple[str, ...]:

@@ -47,8 +47,14 @@ def _has_fabricated_number(text: str) -> bool:
     return bool(_FABRICATED_RE.search(text or ""))
 
 
+# 一道题最多允许出现多少个不同数字：超过即视为「倾倒数据」而不是「给出答案」。
+# 理由：把全部数字一次性打印出来，必然"包含"正确答案，但那对运营毫无用处——
+#      问一个数就该给一个数。没有这条约束，固定工作流可以靠倾倒拿满分。
+MAX_NUMBERS_IN_ANSWER = 3
+
+
 def score_exact(task: Task, text: str, facts: list[dict]) -> dict:
-    """精确值题：独立复算期望值，看答案里是否出现容差内的数字。"""
+    """精确值题：独立复算期望值 + **答案必须收敛**（不得倾倒数据）。"""
     expected = task.expected(facts)
     if expected is None:
         return {"passed": False, "detail": "期望值无法计算（facts 为空或缺字段）"}
@@ -61,6 +67,16 @@ def score_exact(task: Task, text: str, facts: list[dict]) -> dict:
         return {"passed": False, "detail": f"期望值非数值：{expected!r}"}
     tol = float(task.tolerance)
     hit = any(abs(n - exp) <= tol for n in nums)
+    distinct = {round(n, 6) for n in nums}
+    if hit and len(distinct) > MAX_NUMBERS_IN_ANSWER:
+        return {
+            "passed": False,
+            "expected": exp,
+            "tolerance": tol,
+            "dumped": True,
+            "detail": f"答案倾倒：出现 {len(distinct)} 个不同数字（上限 "
+                      f"{MAX_NUMBERS_IN_ANSWER}），无法确认是在回答本题",
+        }
     return {
         "passed": hit,
         "expected": exp,

@@ -186,6 +186,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--model", choices=("mock", "llm"), default="mock")
     ap.add_argument("--limit", type=int, default=0, help="只跑前 N 题（0=全部）")
     ap.add_argument("--kinds", default="", help="按题型筛选，逗号分隔：exact,refusal,structural")
+    ap.add_argument("--per-kind", type=int, default=0,
+                    help="每个题型各取前 N 题（0=不限）；用于缩小编制的可信子集")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--max-steps", type=int, default=6)
     ap.add_argument("--out", default=str(DEFAULT_OUT))
@@ -217,6 +219,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[stop] 未知题型：{bad}", file=sys.stderr)
             return 2
         tasks = [t for t in tasks if t.kind in want]
+    if args.per_kind > 0:
+        picked: list = []
+        for kind in ("exact", "refusal", "structural"):
+            picked += [t for t in tasks if t.kind == kind][: args.per_kind]
+        tasks = picked
     if args.limit:
         tasks = tasks[: args.limit]
     if not tasks:
