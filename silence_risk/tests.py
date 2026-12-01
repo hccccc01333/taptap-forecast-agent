@@ -10,6 +10,7 @@
     2. 特征手算：n7..n180 与 gap_days、180d 类型占比（单一真源列序）
     3. 指标端点：完美分离 AUC=1 / 常数分 0.5 与 Brier 0.25 / Top-k 命中 / 校准表
     3b. 概率校准：platt/isotonic 单调不改排序、过自信 Brier 改善、非法输入报错
+    3c. 覆盖污染审计：活动面截断/报错识别，非活动面与缺总数不误判
     4. 协议完整性：group_cv 折内 uid 不跨 + OOF 全覆盖；time_extrap 切分不重叠且并集完整
     5. 无泄漏：特征列白名单；未来事件不影响既往锚点的特征
     6. 确定性：同参同种子端到端双跑一致；bootstrap 同种子可复现、换种子变；换 seed 模型分数变
@@ -246,6 +247,42 @@ def test_calibration():
             pass
         else:
             raise AssertionError("非法校准输入应显式报错")
+
+
+def test_panel_audit_degradation():
+    """覆盖污染审计：活动面截断/报错要被识别；非活动面与"未给总数"不算。"""
+    import tempfile
+
+    from .panel_audit import activity_degradation
+
+    def write(tmp: Path, uid: str, surfaces: dict, detail_stat: dict, errors=None):
+        rec = {
+            "uid_hash": uid,
+            "fetched_at": "2026-11-01T00:00:00+08:00",
+            "surfaces": {"detail": {"stat": detail_stat}, **surfaces},
+            "errors": errors or {},
+        }
+        (tmp / (uid + ".json")).write_text(json.dumps(rec), encoding="utf-8")
+
+    with tempfile.TemporaryDirectory() as td:
+        raw = Path(td)
+        # 截断：资料页 5 条评价，实际 0 条
+        write(raw, "h_trunc", {"feed_review": [], "feed_moment": []},
+              {"created_review_count": 5, "created_moment_count": 0})
+        # 正常：3 条评价全在
+        write(raw, "h_ok", {"feed_review": [{"moment": {}}] * 3, "feed_moment": []},
+              {"created_review_count": 3, "created_moment_count": 0})
+        # 报错：wishlist 403
+        write(raw, "h_err", {"feed_review": [], "wishlist": []},
+              {"created_review_count": 0}, errors={"wishlist": "403"})
+        # 非活动面问题不应计入：following_app 截断，但没给 feed 总数
+        write(raw, "h_nonact", {"following_app": [], "feed_review": []}, {})
+
+        got = activity_degradation(raw)
+        assert "feed_review:truncated" in got.get("h_trunc", []), got
+        assert "h_ok" not in got, got
+        assert "wishlist:error" in got.get("h_err", []), got
+        assert "h_nonact" not in got, got
 
 
 # ── 4. 协议完整性 ───────────────────────────────────────────

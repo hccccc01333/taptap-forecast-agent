@@ -178,6 +178,7 @@ def run_all(
     feature_set: str = "trunk_trend",
     n_boot: int = N_BOOT,
     calibration_method: str = "platt",
+    exclude_uids: set[str] | None = None,
 ) -> dict:
     """面板 → 特征 → 双协议 × scorer 评测（含概率校准）→ ΔAUC / 消融 / 稳健性；同参同种子逐值一致。"""
     if isinstance(cv, bool) or not isinstance(cv, int) or cv < 2:
@@ -197,6 +198,31 @@ def run_all(
     panel, stats = build_panel(timeline, index, cfg)
     if panel.empty:
         raise ValueError("面板为空：没有满足口径的样本（检查输入路径 / 面板参数）")
+
+    # 覆盖感知训练（可选）：剔除「活动面被截断/报错」的用户后重算。
+    # 用途是敏感性分析——量化标签噪声对评测结果的影响，而不是当作"修正后的真值"。
+    if exclude_uids:
+        exclude_set = {str(u) for u in exclude_uids}
+        present = exclude_set & set(panel["uid_hash"].unique())
+        rows_before, users_before = len(panel), int(panel["uid_hash"].nunique())
+        panel = panel[~panel["uid_hash"].isin(exclude_set)].reset_index(drop=True)
+        if panel.empty:
+            raise ValueError("剔除后面板为空：exclude_uids 覆盖了全部用户")
+        stats["coverage_filter"] = {
+            "requested": len(exclude_set),
+            "matched_in_panel": len(present),
+            "rows_dropped": rows_before - len(panel),
+            "users_before": users_before,
+            "users_after": int(panel["uid_hash"].nunique()),
+        }
+        stats["n_users_used"] = int(panel["uid_hash"].nunique())
+        stats["n_samples"] = int(len(panel))
+        stats["silent_rate"] = float(panel["label"].mean())
+        stats["left_truncated_share"] = float(panel["left_truncated"].mean())
+        per_user = panel.groupby("uid_hash").size()
+        stats["samples_per_user"] = {
+            "median": float(per_user.median()), "max": int(per_user.max())
+        }
     if panel["label"].nunique() < 2:
         raise ValueError("面板标签单一类别，无法评估")
 
