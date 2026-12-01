@@ -1,6 +1,6 @@
 {
  "report_version": "s5v0",
- "generated_at": "2026-11-01T17:16:42+08:00",
+ "generated_at": "2026-12-01T14:21:45+08:00",
  "inputs_fingerprint": "49a06d04f15a8e57",
  "sources": {
   "data/synthetic/_manifest.json": {
@@ -44,6 +44,7 @@
   "header",
   "story",
   "real-track",
+  "longitudinal",
   "s1",
   "s2",
   "s3",
@@ -60,16 +61,20 @@
   "s4_with_critic_veto_rate": 0.045,
   "s4_with_critic_audit_vs_oracle": 0.652666,
   "real_track_users": 1000,
-  "real_track_events": 31362
+  "real_track_events": 31362,
+  "long_t30_labeled": 453,
+  "long_t30_auc": 0.6575076158409492,
+  "long_t30_delta_auc": 0.08465608465608465,
+  "long_t30_delta_ci_low": 0.03657697493654826
  },
  "outputs": {
   "index.html": {
-   "bytes": 27077,
-   "sha256": "1447d331c845937a"
+   "bytes": 38402,
+   "sha256": "ed84b3ed5144ad79"
   },
   "_snapshot.json": {
-   "bytes": 16971,
-   "sha256": "eb0a882d83557075"
+   "bytes": 20389,
+   "sha256": "25e3da761abe3a56"
   }
  },
  "determinism": {

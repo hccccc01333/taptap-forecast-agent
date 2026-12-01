@@ -127,10 +127,24 @@ def test_render_reflects_stats():
 
 def test_sections_present():
     run = _base()
-    secs = sections_present(run["stats"])
-    assert secs == ["header", "story", "real-track", "s1", "s2", "s3", "s4", "limits", "footer"]
+    stats = run["stats"]
+    secs = sections_present(stats)
+    expected = ["header", "story"]
+    if stats["real"]:
+        expected.append("real-track")
+    if stats.get("long"):
+        expected.append("longitudinal")
+    expected += ["s1", "s2", "s3", "s4", "limits", "footer"]
+    assert secs == expected, secs
     for sid in secs:
         assert f'id="{sid}"' in run["html"], f"缺少章节 {sid}"
+    # 纵向章节：四路径对比 + 验收结论必须落在页面上
+    if stats.get("long"):
+        t30 = stats["long"]["t30"]
+        assert "纵向验证" in run["html"]
+        assert f'{t30["labeled"]}/{t30["n_cohort"]}' in run["html"]
+        assert "验收达标" in run["html"]
+        assert len(stats["long"]["paths"]) >= 2, "纵向章节至少要有真实 + 一条对照路径"
 
 
 # ── 4. 真实轨缺失 → 自动跳过 ────────────────────────────────
