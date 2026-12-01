@@ -128,7 +128,7 @@ def main() -> int:
 
     for scenario in scenarios:
         result, tracer, kwargs = _run_once(scenario, model_factory)
-        record = evaluate_scenario(scenario, result, tracer, kwargs)
+        record = evaluate_scenario(scenario, result, tracer, kwargs, model_mode=args.model)
         trace_rows.extend(_trace_rows(scenario.name, result))
         runs, success_runs = 1, int(record["task_success"])
 
@@ -137,13 +137,13 @@ def main() -> int:
             same = run_is_deterministic(result, again)
             record["stable"] = bool(same)
             stability["identical"] = stability["identical"] and same
-            again_record = evaluate_scenario(scenario, again, again_tracer, kwargs)
+            again_record = evaluate_scenario(scenario, again, again_tracer, kwargs, model_mode=args.model)
             runs += 1
             success_runs += int(again_record["task_success"])
         elif args.model == "llm":
             for _ in range(args.repeat - 1):
                 later, later_tracer, _ = _run_once(scenario, model_factory)
-                later_record = evaluate_scenario(scenario, later, later_tracer, kwargs)
+                later_record = evaluate_scenario(scenario, later, later_tracer, kwargs, model_mode=args.model)
                 trace_rows.extend(_trace_rows(scenario.name, later))
                 runs += 1
                 success_runs += int(later_record["task_success"])

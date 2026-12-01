@@ -30,6 +30,36 @@ model AUC=0.843 ...
 **判定成功的标准**：出现 `双跑逐值一致：True`，且 `labeled + unknown == 用户数`。
 数字本身是合成的，**不要**引用成真实结论。
 
+## 1b. 用真实模型跑（需要 API key，缺省不跑）
+
+`harness/model.py` 的 `LLMAdapter` 走 OpenAI 兼容 `/chat/completions`。环境变量：
+
+| 变量 | 说明 |
+|---|---|
+| `LLM_API_KEY` | 必填，密钥 |
+| `LLM_BASE_URL` | 端点（默认 DeepSeek） |
+| `LLM_MODEL` | 模型 id |
+| `LLM_MAX_TOKENS` | **reasoning 模型必须给足**，否则预算全用于思考、正文为空 |
+| `LLM_EXTRA_HEADERS` | JSON 字符串；值写 `"$session"` 时每次调用生成唯一会话 id |
+
+示例（opencode-go 网关需要会话头与浏览器 UA）：
+
+```bash
+export LLM_API_KEY=...                       # 不要写进仓库
+export LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
+export LLM_MODEL=iceman-contributor-free
+export LLM_MAX_TOKENS=1500
+export LLM_EXTRA_HEADERS='{"User-Agent":"Mozilla/5.0 ...","x-opencode-session":"$session","x-opencode-client":"opencode"}'
+python -m agent_eval.regression --model llm --repeat 1 --out data/processed/agent_eval_llm
+```
+
+适配器会自动处理不支持 `response_format=json_object` 的网关（400 后去掉该字段重试，
+并在 stats 里记 `json_mode_degraded=True`）。
+
+**读结果时必须注意**：`task_success_rate` 只表示"交付物齐全"，不代表分析做全了。
+真实模型可能抄近路（只调 risk cohort → 干预 → 报告，跳过用户级分析），
+这要看 `analysis_coverage` 与 `missing_tools`。
+
 ## 2. 全量测试（CI 里跑的就是这些）
 
 ```bash

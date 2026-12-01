@@ -8,6 +8,7 @@
       2. 证据必须是**指向真实数据维度**的结构化条目，不是"有这个键"
       3. 报告与队列要**跨产物独立复算**（分档之和 / 头部人数 / 实验臂）
       4. 多次评测按 **pooled** 汇总，且"无可核项"不进事实可靠性分母
+      5. 真实模型模式跳过 mock 耦合断言；分析覆盖率单独记录（不混进成功率）
 """
 from __future__ import annotations
 
@@ -177,6 +178,51 @@ def test_aggregate_pools_repeats_and_skips_na():
     assert agg["fact_reliability_scenarios"] == {"checked": 2, "not_applicable": 1}
     assert agg["fact_reliability_rate"] == 1.0
     assert agg["fact_checks"] == {"passed": 4, "total": 4}
+
+
+def test_model_mode_skips_mock_only_expectations():
+    """5. 真实模型下「必须出现 verify_fail/decision_error」应被跳过，而非判失败；
+    「不应出现」的约束与工具覆盖缺口照常生效。"""
+    from .evaluator import evaluate_scenario
+    from .scenarios import SCENARIOS
+
+    sc = next(x for x in SCENARIOS if x.name == "bad_risk_explanation")
+
+    class _State:
+        artifacts = {}
+        history: list = []
+
+    class _Registry:
+        def names(self):
+            return []
+
+        def permission_of(self, _t):
+            return None
+
+    class _Tracer:
+        def summary(self):
+            # 与 harness.tracing.Tracer.summary 的必要字段对齐
+            return {"total_elapsed_s": 0.0, "total_tokens": 0, "est_cost_usd": 0.0}
+
+    class _Model:
+        def stats(self):
+            return {}
+
+    result = {"state": _State(), "registry": _Registry(),
+              "finished": False, "model": _Model()}
+    kwargs = {"granted_permissions": None}
+
+    rec_mock = evaluate_scenario(sc, result, _Tracer(), kwargs, model_mode="mock")
+    rec_llm = evaluate_scenario(sc, result, _Tracer(), kwargs, model_mode="llm")
+
+    # mock 模式：缺 kind 会进 failures
+    assert any("轨迹缺 kind" in f for f in rec_mock["failures"]), rec_mock["failures"]
+    # llm 模式：同类断言被记为 skipped，不进 failures
+    assert rec_llm["mock_only_skipped"], rec_llm
+    assert not any(f.startswith("轨迹缺 kind") for f in rec_llm["failures"]), rec_llm["failures"]
+
+    # 覆盖率字段存在（无期望工具时为 None，有则为比例）
+    assert "analysis_coverage" in rec_llm and "missing_tools" in rec_llm
 
 
 def main() -> int:

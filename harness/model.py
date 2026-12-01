@@ -24,6 +24,7 @@ import json
 import os
 import re
 import time
+import uuid
 from typing import Any, Protocol
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
@@ -99,6 +100,9 @@ class LLMAdapter:
         max_retries 可重试错误的额外尝试次数（默认 2；仅 429/5xx/连接类错误）
         backoff    退避基数秒（第 n 次重试前 sleep backoff×n；测试传 0）
         json_mode  置 True 时带 response_format={"type":"json_object"}（决策器要 JSON）
+        max_tokens 单次输出上限（LLM_MAX_TOKENS；reasoning 模型必须给足，否则只产出思考）
+        extra_headers 额外请求头（LLM_EXTRA_HEADERS，JSON 字符串）。值写 "$session" 时
+                  每次调用生成唯一 id，用于要求会话头的网关（如 x-opencode-session）
         price_in_usd / price_out_usd  每百万 token 单价（可选；给了才算 est_cost_usd）
     """
 
@@ -114,6 +118,8 @@ class LLMAdapter:
         max_retries: int = 2,
         backoff: float = 0.5,
         json_mode: bool = False,
+        max_tokens: int | None = None,
+        extra_headers: dict[str, str] | None = None,
         price_in_usd: float | None = None,
         price_out_usd: float | None = None,
         temperature: float | None = None,
@@ -136,6 +142,22 @@ class LLMAdapter:
         self.max_retries = int(max_retries)
         self.backoff = float(backoff)
         self.json_mode = bool(json_mode)
+        if max_tokens is None:
+            env_mt = os.environ.get("LLM_MAX_TOKENS", "").strip()
+            max_tokens = int(env_mt) if env_mt.isdigit() else None
+        if max_tokens is not None and int(max_tokens) <= 0:
+            raise ModelConfigError(f"max_tokens 需 > 0（当前 {max_tokens}）")
+        self.max_tokens = int(max_tokens) if max_tokens is not None else None
+        if extra_headers is None:
+            raw = os.environ.get("LLM_EXTRA_HEADERS", "").strip()
+            if raw:
+                try:
+                    extra_headers = json.loads(raw)
+                except ValueError as exc:
+                    raise ModelConfigError(f"LLM_EXTRA_HEADERS 不是合法 JSON：{exc}") from exc
+        if extra_headers is not None and not isinstance(extra_headers, dict):
+            raise ModelConfigError("extra_headers 必须是 dict[str, str]")
+        self.extra_headers = {str(k): str(v) for k, v in (extra_headers or {}).items()}
         self.price_in_usd = price_in_usd
         self.price_out_usd = price_out_usd
         self.temperature = temperature
@@ -143,6 +165,7 @@ class LLMAdapter:
             "name": self.name, "model": self.model, "calls": 0, "failures": 0,
             "retries": 0, "prompt_tokens": 0, "completion_tokens": 0,
             "total_tokens": 0, "est_cost_usd": 0.0,
+            "json_mode_degraded": False,
         }
 
     # ── 调用 ────────────────────────────────────────────────
@@ -159,8 +182,15 @@ class LLMAdapter:
             payload["temperature"] = self.temperature
         if self.json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if self.max_tokens is not None:
+            payload["max_tokens"] = self.max_tokens
         payload.update({k: v for k, v in kwargs.items() if k != "json_mode"})
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        for name, value in self.extra_headers.items():
+            # "$session"：每次调用生成唯一会话 id（网关要求 x-opencode-session 这类头）
+            headers[name] = (
+                "ses_" + uuid.uuid4().hex[:24] if value == "$session" else value
+            )
         url = f"{self.base_url}/chat/completions"
 
         last_error: Exception | None = None
@@ -177,6 +207,17 @@ class LLMAdapter:
                 snippet = (resp.text or "")[:200]
                 last_error = ModelError(f"HTTP {resp.status_code}：{snippet}")
                 retryable = resp.status_code in RETRY_STATUS
+                # 能力降级：部分 OpenAI 兼容网关不支持 response_format=json_object。
+                # 识别后去掉该字段并立即重试，且此后不再发送——否则每次调用都 400。
+                if (
+                    resp.status_code == 400
+                    and "response_format" in (resp.text or "")
+                    and payload.get("response_format")
+                ):
+                    payload.pop("response_format", None)
+                    self.json_mode = False
+                    self._stats["json_mode_degraded"] = True
+                    retryable = True
             if not retryable or attempt >= self.max_retries:
                 break
             self._stats["retries"] += 1
@@ -186,7 +227,11 @@ class LLMAdapter:
         raise last_error or ModelError("模型调用失败（未知原因）")
 
     def _parse_response(self, resp: Any) -> str:
-        """解析 200 响应：取首个 choice 的文本并累计用量；结构不符显式报错。"""
+        """解析 200 响应：取首个 choice 的文本并累计用量；结构不符显式报错。
+
+        空内容但确有 token 产出，通常是 reasoning 模型把预算全用在思考上（或撞到
+        max_tokens 上限）——显式报错并提示调大 max_tokens，别静默返回空串。
+        """
         try:
             data = resp.json()
             text = data["choices"][0]["message"]["content"]

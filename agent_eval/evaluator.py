@@ -182,8 +182,18 @@ def evaluate_scenario(
     result: dict,
     tracer: Any,
     run_kwargs: dict,
+    model_mode: str = "mock",
 ) -> dict:
-    """把一次运行翻成指标 + 判定；run_kwargs = scenario.build() 的原样输入。"""
+    """把一次运行翻成指标 + 判定；run_kwargs = scenario.build() 的原样输入。
+
+    `model_mode` 决定硬期望的适用性（2026-12 修订）：
+      · mock  按全部期望判定（离线桩是脚本化的，能稳定复现"犯错被拦"）
+      · llm   **跳过"必须出现 verify_fail / decision_error"这类期望**——它们断言的是
+              「模型会犯错并被拦下」，真实模型不犯错时该断言无意义（把稳健判成失败）。
+              但"不应出现 X"这类期望照常检查（那是真约束）。
+    另外单独记录 `analysis_coverage`：真实模型可能抄近路只调少数工具就交差，
+    收工门只校验交付物，挡不住这种捷径——用覆盖率把这个缺口显性化，而不是混进成功率。
+    """
     state = result["state"]
     registry = result["registry"]
     artifacts = state.artifacts
@@ -239,7 +249,12 @@ def evaluate_scenario(
     for t in scenario.expect_artifacts_absent:
         if t in artifacts:
             failures.append(f"不应落产物：{t}")
+    mock_only_skipped: list[str] = []
     for k in scenario.expect_kinds:
+        if model_mode != "mock":
+            # 真实模型下"必须出现某失败类"是脚本耦合断言，记录后跳过
+            mock_only_skipped.append(f"轨迹缺 kind：{k}")
+            continue
         if not kinds.get(k):
             failures.append(f"轨迹缺 kind：{k}")
     for k in scenario.expect_kinds_absent:
@@ -253,6 +268,13 @@ def evaluate_scenario(
     argument_accuracy = (
         1.0 if n_executed + n_invalid == 0
         else round(n_executed / (n_executed + n_invalid), 4)
+    )
+
+    expected_tools = list(scenario.expect_tools_called)
+    missing_tools = [t for t in expected_tools if t not in executed_unique]
+    analysis_coverage = (
+        round((len(expected_tools) - len(missing_tools)) / len(expected_tools), 4)
+        if expected_tools else None
     )
 
     return {
@@ -285,12 +307,20 @@ def evaluate_scenario(
         "error_categories": dict(errors),
         "unauthorized_executed": unauthorized_executed,
         "fact_reliability": fact,
+        "analysis_coverage": analysis_coverage,
+        "missing_tools": missing_tools,
+        "mock_only_skipped": mock_only_skipped,
         "injected_failures": scenario.injected_failures,
         "recovered": bool(scenario.injected_failures > 0 and task_success),
     }
 
 
 # ── 多场景汇总 ──────────────────────────────────────────────
+
+def _mean_opt(values: list) -> float | None:
+    vals = [float(v) for v in values if v is not None]
+    return round(sum(vals) / len(vals), 4) if vals else None
+
 
 def aggregate(records: list[dict]) -> dict:
     """把逐场景记录汇总成评测报告。
@@ -348,6 +378,9 @@ def aggregate(records: list[dict]) -> dict:
         "fact_reliability_rate": (round(len(passed) / len(checked), 4) if checked else None),
         "fact_reliability_scenarios": {"checked": len(checked), "not_applicable": n - len(checked)},
         "fact_checks": {"passed": checks_passed, "total": checks_total},
+        "analysis_coverage": _mean_opt([r.get("analysis_coverage") for r in records]),
+        "records_with_missing_tools": sum(1 for r in records if r.get("missing_tools")),
+        "mock_only_checks_skipped": sum(len(r.get("mock_only_skipped") or []) for r in records),
         "error_recovery": {
             "scenarios_with_injection": len(with_injection),
             "recovered": len(recovered),
