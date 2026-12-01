@@ -135,6 +135,36 @@ Real track (state)                          Offline evaluation sandbox (policy v
 
 ---
 
+## Agent-harness ablation (36 tasks × 8 architectures)
+
+Instead of assuming a hand-written agent harness is better than a fixed workflow, this repo
+makes it a **falsifiable experiment** with a pre-registered protocol
+([`bench/PROTOCOL.md`](./bench/PROTOCOL.md)): 8 controlled conditions, 36 tasks whose answers are
+**independently recomputable from `facts.jsonl`** (21 exact / 6 refusal / 9 structural), and a
+programmatic scorer.
+
+Pilot with a real model (n=12×2 and n=5×2 — **every paired CI contains 0, not conclusive**):
+
+| Architecture | Task success | Fact | Refusal | Structural |
+|---|---:|---:|---:|---:|
+| A01 fixed workflow | 0.67 | **0.00** | 1.00 | 1.00 |
+| A02 single-shot LLM | 0.67 | **1.00** | **1.00** | **0.00** |
+| A03 ReAct | 0.54 | 0.75 | 0.75 | 0.12 |
+| **A05 self-built harness** | **0.75** | **1.00** | **1.00** | 0.25 |
+
+On **structural tasks only** (deliverables that can be verified): A02 **0.00** · A03 0.40 ·
+A05 **0.90** — at 2.4× the tokens.
+
+> **Finding (supports the pre-registered reverse hypothesis, not the main one):**
+> the harness does **not** make the analyst smarter — a single LLM call with a data digest matches
+> it on pure Q&A at lower cost. What it buys is **deliverable-producing orchestration with
+> enforced tool contracts**. Positioning it as "production-grade safe orchestration", not
+> "a smarter analyser", is what the data supports.
+
+Two measurement bugs found during the pilot (fixing them flipped conclusions — suspect the metric
+before the model): answer-dumping loophole (A01 scored 1.00 by printing every number; fixed → 0.00),
+and tool-parameter contracts not enforced (`TypeError` aborted tasks; fixed → A05 structural 0.25 → 0.90).
+
 ## Honest limitations (carry these with the numbers)
 
 - **Sample**: 1,000 users drawn from "recently posted a review or moment" — **not the whole platform**.

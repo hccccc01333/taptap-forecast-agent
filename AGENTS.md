@@ -68,9 +68,25 @@ python -m silence_risk.tests      # 9 组：面板 / 特征 / 校准 / 协议 / 
 python -m harness.tests           # 31 组：工具契约 / 校验 / 状态机 / 收工门
 python -m report.tests            # 12 组：报告自包含 / 无隐私 / 逐字节可复现
 python -m agent_eval.regression   # 7 场景 Agent 评测（mock 模式，无需 API key）
+python -m bench.tests             # 11 组：36 题任务集 / 程序化判分器 / 8 架构 plumbing
 ```
 
 全绿即仓库健康。任一失败请先看该模块 README，不要直接改断言。
+
+## 2b. Agent Harness 对照实验（36 题 × 8 架构）
+
+```bash
+python -m bench.run_bench --model mock                        # 管道验证（plumbing_only）
+python -m bench.run_bench --model llm --arms A01,A02,A03,A05 --per-kind 4 --repeat 2
+```
+
+**读结果前必读**：
+- 协议在 [`bench/PROTOCOL.md`](./bench/PROTOCOL.md)。**先读判定线再读数字**，别倒着来。
+- `mock` 模式的数字**只反映编排控制流**（`MockModel` 按候选清单轮转），不能用于能力结论。
+- `temperature=0` 在真实网关上**不保证可复现**：同一架构两次跑会有出入。
+  `repeat=1` 的差异基本是噪声，别拿它下判断。
+- 已知结论方向：**Harness 的价值在"能交付 + 守契约"，不在"答得更准"**
+  （纯问答上单次分析 A02 与 A05 打平且更便宜；结构性题 A02 0.00 vs A05 0.90）。
 
 ## 3. 纯离线可跑的模块（不碰 data/）
 
