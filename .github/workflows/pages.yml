@@ -1,0 +1,45 @@
+name: pages
+
+# 把 S5 静态报告发布到 GitHub Pages，得到一个可直接分享的在线 demo。
+# 只发布渲染好的 index.html（自包含、零依赖），不发布仓库里的 .py / 数据。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "report/index.html"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 报告里的页脚用相对路径指回各模块目录；在 Pages 上没有那些目录，
+      # 这里把 ../xxx/ 改写成 GitHub 仓库链接（只影响发布副本，仓库内文件不动）。
+      - name: Stage report
+        run: |
+          mkdir -p _site
+          sed 's|href="\.\./|href="https://github.com/hccccc01333/game-churn-agent/tree/main/|g' \
+            report/index.html > _site/index.html
+          ls -lh _site/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
