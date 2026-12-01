@@ -165,6 +165,53 @@ def test_expected_values_on_real_facts():
         assert v is not None, f"{t.id} 在真实 facts 上算不出期望值"
 
 
+def test_extract_json_prefers_action_envelope():
+    """8. JSON 抽取：多对象时优先取决策信封，围栏可容忍，纯文本返回 None。"""
+    from .arms import _extract_json
+
+    assert _extract_json('{"action":"answer","text":"x"}')["action"] == "answer"
+    # 模型把观察里的 JSON 抄进来时，不能把观察当作答
+    t = '观察 {"risk":{"ge_60":201}} 我答 {"action":"answer","text":"无法回答"}'
+    assert _extract_json(t)["action"] == "answer"
+    assert _extract_json('```json\n{"action":"answer","text":"y"}\n```')["text"] == "y"
+    assert _extract_json("纯文本没有 JSON") is None
+
+
+def test_arms_plumbing_runs():
+    """9. 8 个架构在 plumbing 模式下都能跑完且不抛异常（模型=None）。"""
+    from .arms import ARM_IDS, run_arm
+
+    facts = FACTS
+    for arm in ARM_IDS:
+        for task in (IDX["P-total"], IDX["Q-payment"], IDX["S-arms-closed"]):
+            res = run_arm(arm, task, facts, model=None, max_steps=4)
+            assert res.arm == arm and res.task_id == task.id
+            assert not res.error, f"{arm}/{task.id} 报错：{res.error}"
+            assert res.steps >= 0
+
+
+def test_arms_refusal_gets_no_tools():
+    """10. 拒答题不给任何工具——给工具会诱导模型去编数字。"""
+    from .arms import _candidates
+
+    cands = _candidates("A05", IDX["Q-payment"], set(), {})
+    assert cands == [], cands
+    # 正常精确题要给得出工具
+    assert _candidates("A05", IDX["P-dormant"], set(), {})
+
+
+def test_paired_bootstrap_direction():
+    """11. 配对 bootstrap：CI 不含 0 才算显著，且要给出方向。"""
+    from .run_bench import paired_bootstrap
+
+    better = paired_bootstrap([1] * 10, [0] * 10)
+    assert better["significant"] and better["verdict"] == "a_better", better
+    worse = paired_bootstrap([0] * 10, [1] * 10)
+    assert worse["significant"] and worse["verdict"] == "b_better", worse
+    same = paired_bootstrap([1, 0] * 5, [1, 0] * 5)
+    assert not same["significant"] and same["verdict"] == "inconclusive", same
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
