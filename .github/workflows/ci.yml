@@ -36,6 +36,8 @@ jobs:
         run: python -m longitudinal.tests
       - name: 零门槛 demo（合成数据端到端 + 不填补口径）
         run: python -m demo.tests
+      - name: Agent 评测器加固测试（空 check / 证据真实性 / 跨产物复算 / pooled 汇总）
+        run: python -m agent_eval.tests
       - name: Agent 评测 v2（7 场景 mock 回归）
         run: python -m agent_eval.regression
       - name: S5 报告产物完整性 / 新鲜度

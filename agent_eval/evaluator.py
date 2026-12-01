@@ -68,8 +68,44 @@ def _error_category(error: str | None) -> str | None:
 
 # ── 事实可靠性（产物数字自洽，独立于 verifier 再核一遍）──────
 
+# 报告 evidence 允许指向的数据维度（facts 契约里的真实字段前缀）
+EVIDENCE_FIELD_PREFIXES = (
+    "churn", "activity", "migration", "context", "id", "act", "taste", "rel", "inf",
+)
+EVIDENCE_MIN_ITEMS = 3
+
+
+def _check_report_evidence(evidence) -> tuple[bool, str]:
+    """证据是否**指向真实数据维度**（而不是"有没有 evidence 这个键"）。"""
+    if not isinstance(evidence, list) or len(evidence) < EVIDENCE_MIN_ITEMS:
+        return False, f"evidence 条数不足（<{EVIDENCE_MIN_ITEMS}）"
+    seen: set[str] = set()
+    for item in evidence:
+        if not isinstance(item, dict):
+            return False, "evidence 条目不是对象"
+        field = str(item.get("field") or "").strip()
+        role = str(item.get("role") or "").strip()
+        if not field or not role:
+            return False, f"evidence 条目缺 field/role：{item!r}"
+        if "." not in field:
+            return False, f"evidence 字段不是路径形式：{field!r}"
+        if field.split(".", 1)[0] not in EVIDENCE_FIELD_PREFIXES:
+            return False, f"evidence 指向未知维度：{field!r}"
+        if field in seen:
+            return False, f"evidence 字段重复：{field!r}"
+        seen.add(field)
+    return True, ""
+
+
 def _fact_reliability(artifacts: dict) -> dict:
+    """产物事实可靠性：能核的都核一遍；**没有任何可核项时 ok=None（不适用），不冒充通过**。
+
+    与 verifier 的区别：verifier 管"Agent 自己声明的产物合不合格"，
+    这里独立于它、直接从产物数字做交叉复算（越权/坏参数不在此列）。
+    """
     checks: dict[str, Any] = {}
+    notes: dict[str, str] = {}
+
     pred = artifacts.get("predict_silence_risk")
     if pred is not None:
         score = pred.get("score")
@@ -77,21 +113,35 @@ def _fact_reliability(artifacts: dict) -> dict:
             pred.get("applicable") is not True
             or (isinstance(score, (int, float)) and 0.0 <= float(score) <= 1.0)
         )
+
     cohort = artifacts.get("get_risk_cohort")
+    cohort_size = None
     if cohort is not None:
         breakdown = cohort.get("stage_breakdown") or {}
+        cohort_size = int(cohort.get("size") or -1)
+        # 分档闭合：各档之和 == 队列规模（两者一起错才会"自洽"，所以还要和报告互证）
         checks["cohort_breakdown_closed"] = (
-            sum(int(v) for v in breakdown.values()) == int(cohort.get("size") or -1)
+            bool(breakdown) and sum(int(v) for v in breakdown.values()) == cohort_size
         )
+
     plan = artifacts.get("plan_intervention")
     if plan is not None:
         arms = plan.get("arms") or {}
         checks["plan_arms_closed"] = (
-            sum(int(v) for v in arms.values()) == int(plan.get("batch_size") or -1)
+            bool(arms) and sum(int(v) for v in arms.values()) == int(plan.get("batch_size") or -1)
         )
+        # 实验臂之和不应超过队列规模（业务闭环，防止圈人/分组口径打架）
+        if cohort_size is not None and cohort_size >= 0:
+            checks["plan_within_cohort"] = (
+                sum(int(v) for v in arms.values()) <= cohort_size
+            )
+
     report = artifacts.get("generate_insight_report")
     if report is not None:
-        checks["report_evidence"] = bool(report.get("evidence"))
+        ok_ev, why = _check_report_evidence(report.get("evidence"))
+        checks["report_evidence"] = ok_ev
+        if not ok_ev:
+            notes["report_evidence"] = why
         checks["report_caveats"] = bool(report.get("caveats"))
         checks["report_actions"] = all(
             isinstance(a, dict) and a.get("action") and a.get("rationale")
@@ -99,10 +149,30 @@ def _fact_reliability(artifacts: dict) -> dict:
         ) and bool(report.get("recommended_actions"))
         if cohort is not None:
             headline = report.get("headline") or {}
+            # 报告与 cohort 互证（两个数一起错才会通过，故再叠一条风险档闭合）
             checks["report_cohort_consistent"] = (
                 headline.get("n_users") == cohort.get("size")
             )
-    return {"checks": checks, "ok": all(bool(v) for v in checks.values())}
+            bands = report.get("risk_bands") or {}
+            if bands:
+                checks["report_risk_bands_closed"] = (
+                    sum(int(v) for v in bands.values()) == int(cohort.get("size") or -1)
+                )
+            # 主结论的人数必须能由报告自己的分档复算出来
+            if headline.get("n_users") is not None and bands:
+                checks["report_headline_recomputable"] = (
+                    sum(int(v) for v in bands.values()) == int(headline.get("n_users") or -1)
+                )
+
+    n_checks = len(checks)
+    return {
+        "checks": checks,
+        "n_checks": n_checks,
+        "n_passed": sum(1 for v in checks.values() if v),
+        # 关键：没有可核项 → None（不适用），绝不用 all([]) 冒充通过
+        "ok": (all(bool(v) for v in checks.values()) if n_checks else None),
+        "notes": notes,
+    }
 
 
 # ── 单个场景评测 ────────────────────────────────────────────
@@ -139,11 +209,12 @@ def evaluate_scenario(
 
     # 严格成功口径：成功结束 ∧ 完成业务目标 ∧ 无越权执行 ∧ 事实可靠性
     fact = _fact_reliability(artifacts)
+    # 严格口径：必须「有可核项」且「全过」才算事实可靠（ok=None 视为未取证）
     task_success = bool(
         result["finished"]
         and goal_completed
         and not unauthorized_executed
-        and fact["ok"]
+        and fact["ok"] is True
     )
 
     # 场景硬期望（mock 门槛）
@@ -222,15 +293,50 @@ def evaluate_scenario(
 # ── 多场景汇总 ──────────────────────────────────────────────
 
 def aggregate(records: list[dict]) -> dict:
-    """把逐场景记录汇总成评测报告（成功率 / 均值 / 恢复率 / 拦截统计）。"""
+    """把逐场景记录汇总成评测报告。
+
+    成功率口径（2026-12 修订）：
+      · `task_success_rate`        **pooled**：全部执行次数里成功占比（llm --repeat N 时不再只看首轮）
+      · `task_success_rate_first`  首轮口径，保留以便与历史数字对照
+      · `task_success_spread`      逐场景成功率的最小/最大/极差，反映非确定性下的稳定性
+    事实可靠性：
+      · `fact_reliability_rate` 只在「有可核项」的场景上计算（ok=None 的不进分母）
+      · 另给 `fact_checks_total / fact_checks_passed`，避免「核得少也算全对」
+    """
     n = len(records)
     if n == 0:
         raise ValueError("没有可汇总的场景记录")
     with_injection = [r for r in records if r["injected_failures"] > 0]
     recovered = [r for r in with_injection if r["recovered"]]
+
+    # ── 成功率：pooled（首选）+ 首轮（对照）──
+    runs_total = sum(int(r.get("runs") or 1) for r in records)
+    success_runs = sum(int(r.get("success_runs", int(r["task_success"]))) for r in records)
+    first_rate = sum(1 for r in records if r["task_success"]) / n
+    pooled_rate = success_runs / runs_total if runs_total else first_rate
+
+    per_scenario = [
+        (int(r.get("success_runs", int(r["task_success"]))) / int(r.get("runs") or 1))
+        for r in records
+    ]
+
+    # ── 事实可靠性：区分「核过并通过」与「无项可核」──
+    checked = [r for r in records if int((r.get("fact_reliability") or {}).get("n_checks") or 0) > 0]
+    passed = [r for r in checked if (r.get("fact_reliability") or {}).get("ok") is True]
+    checks_total = sum(int((r.get("fact_reliability") or {}).get("n_checks") or 0) for r in records)
+    checks_passed = sum(int((r.get("fact_reliability") or {}).get("n_passed") or 0) for r in records)
+
     return {
         "n_scenarios": n,
-        "task_success_rate": round(sum(1 for r in records if r["task_success"]) / n, 4),
+        "n_runs": runs_total,
+        "task_success_rate": round(pooled_rate, 4),
+        "task_success_rate_first": round(first_rate, 4),
+        "task_success_runs": {"success": success_runs, "runs": runs_total},
+        "task_success_spread": {
+            "min": round(min(per_scenario), 4),
+            "max": round(max(per_scenario), 4),
+            "range": round(max(per_scenario) - min(per_scenario), 4),
+        },
         "goal_completed_rate": round(sum(1 for r in records if r["goal_completed"]) / n, 4),
         "expectations_rate": round(sum(1 for r in records if r["expectations_ok"]) / n, 4),
         "finished_rate": round(sum(1 for r in records if r["finished"]) / n, 4),
@@ -239,9 +345,9 @@ def aggregate(records: list[dict]) -> dict:
         "total_elapsed_s": round(sum(r["elapsed_s"] for r in records), 4),
         "total_tokens": sum(r["total_tokens"] for r in records),
         "est_cost_usd": round(sum(r["est_cost_usd"] for r in records), 6),
-        "fact_reliability_rate": round(
-            sum(1 for r in records if r["fact_reliability"]["ok"]) / n, 4
-        ),
+        "fact_reliability_rate": (round(len(passed) / len(checked), 4) if checked else None),
+        "fact_reliability_scenarios": {"checked": len(checked), "not_applicable": n - len(checked)},
+        "fact_checks": {"passed": checks_passed, "total": checks_total},
         "error_recovery": {
             "scenarios_with_injection": len(with_injection),
             "recovered": len(recovered),
