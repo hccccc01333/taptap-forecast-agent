@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/tests-85%20passing-22c55e" alt="Tests">
   <img src="https://img.shields.io/badge/reproducible-byte--identical-22c55e" alt="Reproducible">
   <img src="https://img.shields.io/badge/license-MIT-3b82f6" alt="License">
-  <a href="https://hccccc01333.github.io/game-churn-agent/"><img src="https://img.shields.io/badge/report-live-8b5cf6" alt="Live report"></a>
+  <a href="https://hccccc01333.github.io/taptap-forecast-agent/"><img src="https://img.shields.io/badge/report-live-8b5cf6" alt="Live report"></a>
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://hccccc01333.github.io/game-churn-agent/"><b>▶ 在线报告</b></a> ·
+  <a href="https://hccccc01333.github.io/taptap-forecast-agent/"><b>▶ 在线报告</b></a> ·
   <a href="#60-秒验证">60 秒自己跑</a> ·
   <a href="#诚实边界">边界</a> ·
   <a href="README.en.md">English</a>

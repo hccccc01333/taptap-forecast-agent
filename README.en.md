@@ -1,4 +1,4 @@
-# game-churn-agent
+# TapTap Forecast Agent
 
 **Predicting whether a game-community user will still post publicly in the next 30 days — using only publicly observable traces. And we actually waited 30 days to check.**
 
@@ -7,7 +7,7 @@
 ![Reproducible](https://img.shields.io/badge/reproducible-byte--identical-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-3b82f6)
 
-**[▶ Live report (GitHub Pages, nothing to install)](https://hccccc01333.github.io/game-churn-agent/)** —
+**[▶ Live report (GitHub Pages, nothing to install)](https://hccccc01333.github.io/taptap-forecast-agent/)** —
 real track L1–L3 + T+30 longitudinal validation + simulated track S1–S4 on one self-contained page.
 
 > "Publicly observable traces" = posts / reviews / ratings / collections / follows / timestamps —

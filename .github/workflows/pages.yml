@@ -33,7 +33,7 @@ jobs:
       - name: Stage report
         run: |
           mkdir -p _site
-          sed 's|href="\.\./|href="https://github.com/hccccc01333/game-churn-agent/tree/main/|g' \
+          sed 's|href="\.\./|href="https://github.com/hccccc01333/taptap-forecast-agent/tree/main/|g' \
             report/index.html > _site/index.html
           ls -lh _site/
 
