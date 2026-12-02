@@ -82,17 +82,45 @@ def paired_bootstrap(a: list[int], b: list[int], *, n_boot: int = 10000,
     }
 
 
+def _load_done(path: Path) -> tuple[list[dict], set]:
+    """读已有 checkpoint，返回 (records, 已完成的 (arm,task,repeat) 集合)。"""
+    if not path.exists():
+        return [], set()
+    out: list[dict] = []
+    done: set = set()
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue          # 最后一行可能是被打断的半行，忽略
+            out.append(r)
+            done.add((r.get("arm"), r.get("task_id"), r.get("repeat")))
+    return out, done
+
+
 def run_bench(*, arms: list[str], tasks: list, facts: list[dict], model,
-              max_steps: int, repeat: int, progress=print) -> dict:
+              max_steps: int, repeat: int, progress=print,
+              checkpoint_path: Path | None = None) -> dict:
     records: list[dict] = []
+    done: set = set()
+    if checkpoint_path is not None:
+        records, done = _load_done(checkpoint_path)
+        if done:
+            progress(f"[resume] 已完成 {len(records)} 条记录，跳过对应组合")
     t_start = time.time()
     for arm in arms:
         progress(f"[arm] {arm} {ARM_NAMES[arm]} …")
         for i, task in enumerate(tasks, 1):
             for r in range(repeat):
+                if (arm, task.id, r) in done:
+                    continue
                 res = run_arm(arm, task, facts, model=model, max_steps=max_steps)
                 scored = score_task(task, text=res.answer, artifacts=res.artifacts, facts=facts)
-                records.append({
+                rec = {
                     "arm": arm, "task_id": task.id, "category": task.category,
                     "kind": task.kind, "repeat": r,
                     "passed": scored["passed"], "detail": scored.get("detail", ""),
@@ -100,10 +128,16 @@ def run_bench(*, arms: list[str], tasks: list, facts: list[dict], model,
                     "steps": res.steps, "tool_calls": res.tool_calls,
                     "tokens": res.tokens, "cost_usd": res.cost_usd,
                     "elapsed_s": res.elapsed_s, "error": res.error,
-                })
+                }
+                records.append(rec)
+                done.add((arm, task.id, r))
+                if checkpoint_path is not None:
+                    with checkpoint_path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                        f.flush()
             if i % 6 == 0 or i == len(tasks):
-                done = [x for x in records if x["arm"] == arm]
-                rate = sum(1 for x in done if x["passed"]) / len(done)
+                arm_recs = [x for x in records if x["arm"] == arm]
+                rate = sum(1 for x in arm_recs if x["passed"]) / len(arm_recs)
                 progress(f"       {i}/{len(tasks)} 题｜当前通过率 {rate:.1%}")
 
     # 逐架构汇总
@@ -235,8 +269,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[stop] 模型配置失败：{exc}", file=sys.stderr)
         return 2
 
+    out_dir_pre = Path(args.out)
+    out_dir_pre.mkdir(parents=True, exist_ok=True)
+    ckpt = out_dir_pre / "records.jsonl"
     result = run_bench(arms=arms, tasks=tasks, facts=facts, model=model,
-                       max_steps=args.max_steps, repeat=args.repeat)
+                       max_steps=args.max_steps, repeat=args.repeat,
+                       checkpoint_path=ckpt)
     print(format_report(result))
 
     out_dir = Path(args.out)
