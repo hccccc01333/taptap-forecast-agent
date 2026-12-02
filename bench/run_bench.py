@@ -45,7 +45,8 @@ def build_model(mode: str):
         return None
     from harness.model import LLMAdapter      # 延迟导入：mock 模式不依赖 requests
 
-    return LLMAdapter(json_mode=True, temperature=0.0, max_retries=1, timeout=120)
+    return LLMAdapter(json_mode=True, temperature=0.0, max_retries=4,
+                      backoff=2.0, timeout=120)
 
 
 def paired_bootstrap(a: list[int], b: list[int], *, n_boot: int = 10000,
@@ -104,11 +105,22 @@ def _load_done(path: Path) -> tuple[list[dict], set]:
 
 def run_bench(*, arms: list[str], tasks: list, facts: list[dict], model,
               max_steps: int, repeat: int, progress=print,
-              checkpoint_path: Path | None = None) -> dict:
+              checkpoint_path: Path | None = None,
+              retry_errors: bool = False) -> dict:
     records: list[dict] = []
     done: set = set()
     if checkpoint_path is not None:
         records, done = _load_done(checkpoint_path)
+        if retry_errors and records:
+            kept = [r for r in records if not r.get("error")]
+            dropped = len(records) - len(kept)
+            if dropped:
+                with checkpoint_path.open("w", encoding="utf-8") as f:
+                    for r in kept:
+                        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                records = kept
+                done = {(r.get("arm"), r.get("task_id"), r.get("repeat")) for r in kept}
+                progress(f"[retry] 丢弃 {dropped} 条失败记录，将重跑")
         if done:
             progress(f"[resume] 已完成 {len(records)} 条记录，跳过对应组合")
     t_start = time.time()
@@ -224,6 +236,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="每个题型各取前 N 题（0=不限）；用于缩小编制的可信子集")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--max-steps", type=int, default=6)
+    ap.add_argument("--retry-errors", action="store_true",
+                    help="把断点里带 error 的记录视为未完成并重跑（网络故障后必用）")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     return ap.parse_args(argv)
 
@@ -274,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     ckpt = out_dir_pre / "records.jsonl"
     result = run_bench(arms=arms, tasks=tasks, facts=facts, model=model,
                        max_steps=args.max_steps, repeat=args.repeat,
-                       checkpoint_path=ckpt)
+                       checkpoint_path=ckpt, retry_errors=args.retry_errors)
     print(format_report(result))
 
     out_dir = Path(args.out)

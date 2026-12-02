@@ -143,35 +143,52 @@ Real track (state)                          Offline evaluation sandbox (policy v
 
 ---
 
-## Agent-harness ablation (36 tasks × 8 architectures)
+## Agent-harness ablation (36 tasks × 8 architectures × 3 repeats)
 
-Instead of assuming a hand-written agent harness is better than a fixed workflow, this repo
-makes it a **falsifiable experiment** with a pre-registered protocol
-([`bench/PROTOCOL.md`](./bench/PROTOCOL.md)): 8 controlled conditions, 36 tasks whose answers are
-**independently recomputable from `facts.jsonl`** (21 exact / 6 refusal / 9 structural), and a
-programmatic scorer.
+A pre-registered protocol ([`bench/PROTOCOL.md`](./bench/PROTOCOL.md)): 8 controlled conditions,
+36 tasks whose answers are **independently recomputable from `facts.jsonl`**
+(21 exact / 6 refusal / 9 structural), and a fully programmatic scorer.
+**864 executions, 860 valid.**
 
-Pilot with a real model (n=12×2 and n=5×2 — **every paired CI contains 0, not conclusive**):
+| Architecture | Task success | Fact | Refusal | Structural | tokens/success |
+|---|---:|---:|---:|---:|---:|
+| A01 fixed workflow | 0.42 | **0.00** | 1.00 | 1.00 | 0 |
+| A02 single-shot LLM (no tools) | 0.53 | **0.62** | 1.00 | **0.00** | **1,493** |
+| A03 ReAct | 0.51 | 0.46 | 1.00 | 0.30 | 2,149 |
+| A04 Plan-and-Execute | 0.59 | 0.57 | 0.72 | 0.56 | 2,348 |
+| A05 self-built harness | 0.70 | 0.49 | 1.00 | 1.00 | 3,241 |
+| A06 harness + dynamic replanning | 0.67 | 0.51 | 0.78 | 0.96 | 3,238 |
+| **A07 harness + evidence reflection** | **0.77** | **0.63** | 0.94 | **1.00** | 3,393 |
+| A08 harness + strategy ordering | 0.66 | 0.46 | 0.83 | 1.00 | 3,418 |
 
-| Architecture | Task success | Fact | Refusal | Structural |
-|---|---:|---:|---:|---:|
-| A01 fixed workflow | 0.67 | **0.00** | 1.00 | 1.00 |
-| A02 single-shot LLM | 0.67 | **1.00** | **1.00** | **0.00** |
-| A03 ReAct | 0.54 | 0.75 | 0.75 | 0.12 |
-| **A05 self-built harness** | **0.75** | **1.00** | **1.00** | 0.25 |
+Paired comparisons (per-task majority of 3; ★ = pre-registered, others exploratory):
 
-On **structural tasks only** (deliverables that can be verified): A02 **0.00** · A03 0.40 ·
-A05 **0.90** — at 2.4× the tokens.
+| Comparison | Δ | 95%CI | Verdict |
+|---|---:|---|---|
+| ★ **A05 vs A01** | **+0.278** | [+0.139, +0.417] | **significant** |
+| ★ A05 vs A03 | +0.167 | [0.000, +0.333] | not significant |
+| **A07 vs A02** | **+0.222** | [+0.083, +0.389] | **significant** |
+| **A07 vs A03** | **+0.222** | [+0.083, +0.361] | **significant** |
+| A06 vs A05 | 0.000 | [−0.083, +0.083] | no difference |
+| A08 vs A05 | 0.000 | [−0.083, +0.083] | no difference |
 
-> **Finding (supports the pre-registered reverse hypothesis, not the main one):**
-> the harness does **not** make the analyst smarter — a single LLM call with a data digest matches
-> it on pure Q&A at lower cost. What it buys is **deliverable-producing orchestration with
-> enforced tool contracts**. Positioning it as "production-grade safe orchestration", not
-> "a smarter analyser", is what the data supports.
+> **What actually helps is not "a harness" — it is the combination of
+> tool contracts + a finish gate + evidence self-checking.**
+>
+> Drop the self-check (A05) and fact accuracy falls to **0.49** — *worse* than a single LLM call
+> with no tools (0.62). Add it back (A07) and accuracy returns to **0.63** while structural
+> deliverables stay at **1.00** — the only architecture that is not behind on either dimension.
+> The two "more sophisticated" variants (dynamic replanning, strategy ordering) are **exactly
+> zero** gain over A05. And the cost is real: A07 burns 2.3× the tokens per success of A02.
 
-Two measurement bugs found during the pilot (fixing them flipped conclusions — suspect the metric
-before the model): answer-dumping loophole (A01 scored 1.00 by printing every number; fixed → 0.00),
-and tool-parameter contracts not enforced (`TypeError` aborted tasks; fixed → A05 structural 0.25 → 0.90).
+> ⚠️ Reproducibility note: mid-run the local proxy started returning `SSLEOFError` — A07 failed
+> 108/108 and A08 98/108. Summarising without inspecting the `error` field would have produced
+> "A07 scores 0.00", i.e. **a network outage masquerading as a bad architecture**. The runner now
+> supports `--retry-errors`, which voids failed records and re-runs them (4 of 864 discarded).
+
+Two measurement bugs were found and fixed during the study (suspect the metric before the model):
+answer-dumping loophole (A01 scored 1.00 by printing every number; fixed → 0.00) and
+tool-parameter contracts not enforced (`TypeError` aborted tasks; fixed → A05 structural 0.25 → 0.90).
 
 ## Honest limitations (carry these with the numbers)
 
