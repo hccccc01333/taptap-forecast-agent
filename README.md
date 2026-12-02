@@ -2,7 +2,11 @@
   <img src=".screenshots/banner.png" width="900" alt="预测 TapTap 用户未来 30 天是否公开发内容">
 </p>
 
-<h1 align="center">TapTap 用户公开活跃预测</h1>
+<h1 align="center">TapTap Forecast Agent</h1>
+
+<p align="center">
+  <b>预测 TapTap 用户未来 30 天是否还会公开发内容，并输出高风险人群与干预队列。</b>
+</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python">
@@ -13,18 +17,16 @@
 </p>
 
 <p align="center">
-  <b>只用 TapTap 上任何人都看得到的公开行为痕</b>（评价 / 动态 / 愿望单 / 徽章），<br>
-  预测一个用户未来 30 天还会不会公开发内容 —— 并且在 30 天真的过去之后，回来验收。
+  <sub>只用公开可见行为痕（评价 / 动态 / 愿望单 / 徽章）· 拿不到的数据记 unknown、不填补 · 全链路逐字节可复现</sub>
 </p>
 
 <p align="center">
   <a href="https://hccccc01333.github.io/taptap-forecast-agent/"><b>▶ 在线报告</b></a> ·
   <a href="#60-秒验证">60 秒自己跑</a> ·
+  <a href="#结果">结果</a> ·
   <a href="#诚实边界">边界</a> ·
   <a href="README.en.md">English</a>
 </p>
-
-<p align="center"><img src=".screenshots/report-top.png" width="840" alt="端到端报告"></p>
 
 ---
 
@@ -49,6 +51,11 @@
 
 > AUC 0.658 属中等 —— 强预测要 0.8+。这里值钱的是**相对基线的稳定增量**（三条独立路径
 > 都在 +0.075~+0.085，区间下界全为正），不是绝对值。想再往上需要站内埋点或运营反馈标签。
+
+<p align="center">
+  <img src=".screenshots/report-top.png" width="760" alt="端到端报告首页（L1–L3 真实轨）">
+  <br><sub>端到端报告首页（<a href="https://hccccc01333.github.io/taptap-forecast-agent/">在线可开</a>，全部数字来自已落盘产出）</sub>
+</p>
 
 ## 60 秒验证
 

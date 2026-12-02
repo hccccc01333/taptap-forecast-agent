@@ -1,20 +1,23 @@
 # TapTap Forecast Agent
 
-**Predicting whether a game-community user will still post publicly in the next 30 days — using only publicly observable traces. And we actually waited 30 days to check.**
+**Forecast whether a TapTap user will still post publicly in 30 days — and output the at-risk cohort plus an intervention queue.**
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-passing-22c55e)
+![Tests](https://img.shields.io/badge/tests-85%20passing-22c55e)
 ![Reproducible](https://img.shields.io/badge/reproducible-byte--identical-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-3b82f6)
 
-**[▶ Live report (GitHub Pages, nothing to install)](https://hccccc01333.github.io/taptap-forecast-agent/)** —
-real track L1–L3 + T+30 longitudinal validation + simulated track S1–S4 on one self-contained page.
+<sub>Public traces only (reviews / moments / wishlist / badges) · unobservable users stay `unknown`, never imputed · byte-reproducible end to end</sub>
+
+**[▶ Live report](https://hccccc01333.github.io/taptap-forecast-agent/)** ·
+**[60-second demo](#verify-it-in-60-seconds-no-credentials-no-data-no-network)** ·
+**[Results](#headline-result-a-real-out-of-time-check-not-a-self-reported-cv-score)** ·
+**[Limitations](#honest-limitations-carry-these-with-the-numbers)** ·
+[中文](./README.md)
 
 > "Publicly observable traces" = posts / reviews / ratings / collections / follows / timestamps —
 > anything a logged-out visitor can see. **No** in-app telemetry, impressions, dwell time or payments.
 > So this project never claims to predict *platform churn*; it predicts **public activity**.
-
-![End-to-end report](.screenshots/report-top.png)
 
 ---
 
@@ -120,6 +123,11 @@ Real track (state)                          Offline evaluation sandbox (policy v
 | Harness (real chain) | facts → intervention queue + experiment arms | batch 50: control 13 / rec 34 / recall 3 |
 | S4 + critic gate | bandit tool behind a critic | veto rate **4.5%**, audit score = 65.3% of oracle |
 | Agent eval | 7 scenarios (missing / timeout / unreachable / conflict / …) | hard-expectation pass **1.0**, unauthorized actions **0** |
+
+<p align="center">
+  <img src=".screenshots/report-top.png" width="760" alt="End-to-end report (real track L1–L3)">
+  <br><sub>End-to-end report — also <a href="https://hccccc01333.github.io/taptap-forecast-agent/">served live</a>; every number is read from committed artifacts.</sub>
+</p>
 
 ## Three independent evidence paths, same conclusion
 
